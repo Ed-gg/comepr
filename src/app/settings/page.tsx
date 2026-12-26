@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { Settings, LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { updateProfile, signOutUser } from "@/app/actions/profile";
+import { AvatarUploader } from "@/components/settings/AvatarUploader";
 
 export default async function SettingsPage() {
   const supabase = await createClient();
@@ -12,7 +13,7 @@ export default async function SettingsPage() {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("full_name, username, bio")
+    .select("full_name, username, bio, avatar_url")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -26,6 +27,12 @@ export default async function SettingsPage() {
           Signed in as <span className="font-semibold">{user.email}</span>
         </p>
       </div>
+
+      <AvatarUploader
+        userId={user.id}
+        initialUrl={profile?.avatar_url ?? null}
+        displayName={profile?.full_name || profile?.username || user.email || null}
+      />
 
       <form
         action={updateProfile}
@@ -75,7 +82,13 @@ export default async function SettingsPage() {
           <p className="font-semibold text-sm">Sign Out</p>
           <p className="text-xs text-slate-500">Log out of ComePR on this device.</p>
         </div>
-        <form action={signOutUser}>
+        <AvatarUploader
+        userId={user.id}
+        initialUrl={profile?.avatar_url ?? null}
+        displayName={profile?.full_name || profile?.username || user.email || null}
+      />
+
+      <form action={signOutUser}>
           <button
             type="submit"
             className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-4 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950/40"

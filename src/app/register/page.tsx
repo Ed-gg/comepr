@@ -1,16 +1,20 @@
 import Link from "next/link";
 import { signUp } from "@/app/actions/auth";
 import { ComePRLogo } from "@/components/brand/ComePRLogo";
+import { AuthStatusModal } from "@/components/auth/AuthStatusModal";
 
 export default async function RegisterPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; verify?: string; email?: string }>;
 }) {
   const params = await searchParams;
 
   return (
     <div className="mx-auto flex min-h-[75vh] max-w-md flex-col justify-center px-4 py-12">
+      {params.verify === "1" && (
+        <AuthStatusModal variant="verify-email" email={params.email} />
+      )}
       <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="mb-6 flex flex-col items-center text-center">
           <ComePRLogo />

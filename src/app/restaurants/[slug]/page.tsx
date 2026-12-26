@@ -14,6 +14,7 @@ import { createClient } from "@/lib/supabase/server";
 import { StarRating } from "@/components/restaurants/StarRating";
 import { RestaurantActions } from "@/components/restaurants/RestaurantActions";
 import { PhotoGallery } from "@/components/restaurants/PhotoGallery";
+import { Avatar } from "@/components/profile/Avatar";
 import { formatPriceRange, getStatusBadge } from "@/lib/restaurants";
 
 export default async function RestaurantDetailsPage({
@@ -104,7 +105,7 @@ export default async function RestaurantDetailsPage({
   const [{ data: reviews }, { data: socialLinks }, { data: galleryPhotos }] = await Promise.all([
     supabase
       .from("reviews")
-      .select("*, profile:profiles(username, full_name)")
+      .select("*, profile:profiles(username, full_name, avatar_url)")
       .eq("restaurant_id", restaurant.id)
       .order("created_at", { ascending: false }),
     supabase.from("restaurant_social_links").select("*").eq("restaurant_id", restaurant.id),
@@ -234,23 +235,35 @@ export default async function RestaurantDetailsPage({
               </p>
             ) : (
               <div className="mt-4 space-y-4">
-                {reviews.map((rev) => (
-                  <div
-                    key={rev.id}
-                    className="border-b border-slate-100 pb-4 last:border-0 last:pb-0 dark:border-slate-800"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold">
-                        {rev.profile?.full_name || rev.profile?.username || "ComePR User"}
-                      </span>
-                      <StarRating rating={rev.rating} />
+                {reviews.map((rev) => {
+                  const displayName =
+                    rev.profile?.full_name || rev.profile?.username || "ComePR User";
+                  return (
+                    <div
+                      key={rev.id}
+                      className="flex items-start gap-3 border-b border-slate-100 pb-4 last:border-0 last:pb-0 dark:border-slate-800"
+                    >
+                      <Avatar
+                        src={rev.profile?.avatar_url}
+                        name={displayName}
+                        size="md"
+                        className="mt-0.5 ring-1 ring-slate-200 dark:ring-slate-700"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-sm font-semibold">{displayName}</span>
+                          <StarRating rating={rev.rating} />
+                        </div>
+                        {rev.title && <p className="mt-1 text-sm font-semibold">{rev.title}</p>}
+                        {rev.body && (
+                          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                            {rev.body}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    {rev.title && <p className="mt-1 text-sm font-semibold">{rev.title}</p>}
-                    {rev.body && (
-                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{rev.body}</p>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

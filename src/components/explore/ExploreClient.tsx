@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import type { Restaurant, Municipality } from "@/types/database";
+import { compareByComeprRating, compareByGoogleRating } from "@/lib/restaurants";
 import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
 
 interface ExploreClientProps {
@@ -168,10 +169,10 @@ export function ExploreClient({
       });
     }
     if (sort === "google_rating") {
-      return [...list].sort((a, b) => (b.google_rating ?? 0) - (a.google_rating ?? 0));
+      return [...list].sort(compareByGoogleRating);
     }
     if (sort === "comepr_rating") {
-      return [...list].sort((a, b) => (b.comepr_avg_rating ?? 0) - (a.comepr_avg_rating ?? 0));
+      return [...list].sort(compareByComeprRating);
     }
     if (sort === "name") {
       return [...list].sort((a, b) => a.name.localeCompare(b.name));

@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getSiteUrlFromHeaders } from "@/lib/site-url";
 
 export async function signIn(formData: FormData) {
   const supabase = await createClient();
@@ -30,10 +32,13 @@ export async function signUp(formData: FormData) {
     redirect(`/register?error=${encodeURIComponent("Username must be at least 3 characters.")}`);
   }
 
-  const { error } = await supabase.auth.signUp({
+  const siteUrl = getSiteUrlFromHeaders(await headers());
+
+  const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: {
+      emailRedirectTo: `${siteUrl}/auth/callback`,
       data: { username, full_name: fullName || username },
     },
   });
@@ -43,6 +48,11 @@ export async function signUp(formData: FormData) {
   }
 
   revalidatePath("/", "layout");
+
+  if (!data.session) {
+    redirect(`/register?verify=1&email=${encodeURIComponent(email)}`);
+  }
+
   redirect("/?welcome=1");
 }
 

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Search, MapPin, Sparkles, UtensilsCrossed, Compass, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
+import { compareByComeprRating } from "@/lib/restaurants";
 import type { Restaurant, Municipality } from "@/types/database";
 
 export default async function HomePage() {
@@ -43,7 +44,7 @@ export default async function HomePage() {
   const recent = allRestaurants.slice(0, 4);
   const localSpotlight = allRestaurants.filter((r) => r.is_local_business).slice(0, 4);
   const topRated = [...allRestaurants]
-    .sort((a, b) => (b.comepr_avg_rating ?? 0) - (a.comepr_avg_rating ?? 0))
+    .sort(compareByComeprRating)
     .slice(0, 4);
 
   const FEATURED_CUISINES = [

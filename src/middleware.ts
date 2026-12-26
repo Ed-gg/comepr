@@ -40,6 +40,18 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const pathname = request.nextUrl.pathname;
+
+  if (
+    pathname === "/" &&
+    (request.nextUrl.searchParams.has("code") ||
+      (request.nextUrl.searchParams.has("error") &&
+        request.nextUrl.searchParams.has("error_code")))
+  ) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = "/auth/callback";
+    return NextResponse.redirect(callbackUrl);
+  }
+
   const isProtected = PROTECTED_ROUTES.some((route) => pathname.startsWith(route));
 
   if (!user && isProtected) {
