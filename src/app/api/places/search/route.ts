@@ -1,0 +1,82 @@
+import { NextResponse } from "next/server";
+
+const PRICE_MAP: Record<string, number> = {
+  PRICE_LEVEL_FREE: 1,
+  PRICE_LEVEL_INEXPENSIVE: 1,
+  PRICE_LEVEL_MODERATE: 2,
+  PRICE_LEVEL_EXPENSIVE: 3,
+  PRICE_LEVEL_VERY_EXPENSIVE: 4,
+};
+
+export async function POST(request: Request) {
+  try {
+    const { query } = await request.json();
+    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+
+    if (!apiKey) {
+      return NextResponse.json(
+        { error: "GOOGLE_MAPS_API_KEY is missing in .env.local" },
+        { status: 500 }
+      );
+    }
+
+    if (!query || String(query).trim().length < 2) {
+      return NextResponse.json({ places: [] });
+    }
+
+    const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask":
+          "places.id,places.displayName,places.formattedAddress,places.location,places.nationalPhoneNumber,places.websiteUri,places.googleMapsUri,places.rating,places.userRatingCount,places.priceLevel,places.photos",
+      },
+      body: JSON.stringify({
+        textQuery: `${String(query).trim()} Puerto Rico`,
+        maxResultCount: 6,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return NextResponse.json(
+        { error: `Google Places API error: ${res.status}`, details: errText },
+        { status: res.status }
+      );
+    }
+
+    const data = await res.json();
+    const places = (data.places ?? []).map((p: Record<string, unknown>) => {
+      const displayName = p.displayName as { text?: string } | undefined;
+      const location = p.location as { latitude?: number; longitude?: number } | undefined;
+      const photos = p.photos as { name?: string }[] | undefined;
+      const firstPhotoName = photos?.[0]?.name;
+
+      return {
+        google_place_id: p.id ?? null,
+        name: displayName?.text ?? "",
+        address: (p.formattedAddress as string) ?? "",
+        latitude: location?.latitude ?? null,
+        longitude: location?.longitude ?? null,
+        phone: (p.nationalPhoneNumber as string) ?? "",
+        website: (p.websiteUri as string) ?? "",
+        google_maps_url: (p.googleMapsUri as string) ?? "",
+        google_rating: typeof p.rating === "number" ? p.rating : null,
+        google_review_count:
+          typeof p.userRatingCount === "number" ? p.userRatingCount : null,
+        price_range: PRICE_MAP[String(p.priceLevel ?? "")] ?? 2,
+        main_photo_url: firstPhotoName
+          ? `/api/places/photo?name=${encodeURIComponent(firstPhotoName)}`
+          : "",
+      };
+    });
+
+    return NextResponse.json({ places });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to search places" },
+      { status: 500 }
+    );
+  }
+}
