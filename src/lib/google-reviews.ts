@@ -1,3 +1,5 @@
+import { createAdminClient } from "@/lib/supabase/admin";
+
 export interface GoogleMapReview {
   id: string;
   rating: number;
@@ -27,25 +29,27 @@ interface GooglePlacesReviewResponse {
   }[];
 }
 
-const REVIEWS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const REVIEWS_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 const globalCache = globalThis as unknown as {
-  __comeprGoogleReviewsCacheV2?: Map<
+  __comeprGoogleReviewsCacheV3?: Map<
     string,
     { reviews: GoogleMapReview[]; fetchedAt: number }
   >;
 };
 
-function getCache() {
-  if (!globalCache.__comeprGoogleReviewsCacheV2) {
-    globalCache.__comeprGoogleReviewsCacheV2 = new Map();
+function getMemoryCache() {
+  if (!globalCache.__comeprGoogleReviewsCacheV3) {
+    globalCache.__comeprGoogleReviewsCacheV3 = new Map();
   }
-  return globalCache.__comeprGoogleReviewsCacheV2;
+  return globalCache.__comeprGoogleReviewsCacheV3;
 }
 
 /**
  * Fetches up to 5 real Google Maps reviews for a restaurant via Google Places API v1
- * and sorts them newest-first by publishTime.
+ * and caches them in Supabase (`google_reviews_cache`) for 30 days to stay within the
+ * free tier (1,000 Enterprise requests/month).
+ *
  * Note: Places API (New) returns Google's 5 relevance-selected reviews and does not
  * expose a server-side "sort by newest" parameter.
  */
@@ -54,14 +58,45 @@ export async function getGooglePlaceReviews(
 ): Promise<GoogleMapReview[]> {
   if (!placeId) return [];
 
-  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
-  if (!apiKey) return [];
-
-  const cache = getCache();
-  const cached = cache.get(placeId);
-  if (cached && Date.now() - cached.fetchedAt < REVIEWS_TTL_MS) {
-    return cached.reviews;
+  const memCache = getMemoryCache();
+  const memCached = memCache.get(placeId);
+  if (memCached && Date.now() - memCached.fetchedAt < REVIEWS_TTL_MS) {
+    return memCached.reviews;
   }
+
+  // L2 persistent cache in Supabase
+  const admin = createAdminClient();
+  let staleReviews: GoogleMapReview[] | null = null;
+
+  if (admin) {
+    try {
+      const { data: row } = await admin
+        .from("google_reviews_cache")
+        .select("reviews, fetched_at")
+        .eq("place_id", placeId)
+        .maybeSingle();
+
+      if (row) {
+        const fetchedAtMs = Date.parse(row.fetched_at as string);
+        const cachedReviews = Array.isArray(row.reviews)
+          ? (row.reviews as GoogleMapReview[])
+          : [];
+
+        if (Number.isFinite(fetchedAtMs) && Date.now() - fetchedAtMs < REVIEWS_TTL_MS) {
+          memCache.set(placeId, { reviews: cachedReviews, fetchedAt: fetchedAtMs });
+          return cachedReviews;
+        }
+
+        // Keep stale copy as fallback if Google API fails or hits quota
+        staleReviews = cachedReviews;
+      }
+    } catch {
+      // Cache read failed; fall through to API fetch
+    }
+  }
+
+  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+  if (!apiKey) return staleReviews ?? [];
 
   try {
     const res = await fetch(
@@ -71,12 +106,12 @@ export async function getGooglePlaceReviews(
           "X-Goog-Api-Key": apiKey,
           "X-Goog-FieldMask": "reviews",
         },
-        next: { revalidate: 86400 },
+        cache: "no-store",
       }
     );
 
     if (!res.ok) {
-      return [];
+      return staleReviews ?? [];
     }
 
     const data = (await res.json()) as GooglePlacesReviewResponse;
@@ -100,9 +135,26 @@ export async function getGooglePlaceReviews(
         return tB - tA;
       });
 
-    cache.set(placeId, { reviews, fetchedAt: Date.now() });
+    const nowMs = Date.now();
+    memCache.set(placeId, { reviews, fetchedAt: nowMs });
+
+    if (admin) {
+      try {
+        await admin.from("google_reviews_cache").upsert(
+          {
+            place_id: placeId,
+            reviews,
+            fetched_at: new Date(nowMs).toISOString(),
+          },
+          { onConflict: "place_id" }
+        );
+      } catch {
+        // Non-fatal: reviews still returned for this request
+      }
+    }
+
     return reviews;
   } catch {
-    return [];
+    return staleReviews ?? [];
   }
 }
