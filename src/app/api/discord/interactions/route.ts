@@ -42,17 +42,19 @@ interface DiscordEmbedField {
 
 interface DiscordEmbed {
   title?: string;
+  description?: string;
   color?: number;
   fields?: DiscordEmbedField[];
-  thumbnail?: { url: string };
+  thumbnail?: { url?: string };
   timestamp?: string;
-  footer?: { text: string };
+  footer?: { text?: string };
 }
 
 interface DiscordInteraction {
   type: number;
   application_id?: string;
   token?: string;
+  channel_id?: string;
   data?: {
     custom_id?: string;
   };
@@ -67,6 +69,8 @@ interface DiscordInteraction {
     username?: string;
   };
   message?: {
+    id?: string;
+    channel_id?: string;
     embeds?: DiscordEmbed[];
   };
 }
@@ -87,22 +91,39 @@ function updateStatusField(
   statusText: string,
   color: number
 ): DiscordEmbed[] {
-  const base = embeds?.[0] ?? {};
-  const fields = (base.fields ?? []).map((f) =>
-    f.name === "Status" ? { ...f, value: statusText } : f
-  );
+  const raw = embeds?.[0] ?? {};
+  // Copy ONLY writable Discord embed fields (strip read-only fields like proxy_url/type)
+  const fields: DiscordEmbedField[] = (raw.fields ?? [])
+    .filter((f) => typeof f.name === "string" && typeof f.value === "string")
+    .map((f) => ({
+      name: f.name,
+      value: f.name === "Status" ? statusText : f.value,
+      inline: Boolean(f.inline),
+    }));
+
   if (!fields.some((f) => f.name === "Status")) {
     fields.push({ name: "Status", value: statusText, inline: false });
   }
-  return [{ ...base, color, fields }];
+
+  const sanitized: DiscordEmbed = { color, fields };
+  if (raw.title) sanitized.title = raw.title.slice(0, 250);
+  if (raw.description) sanitized.description = raw.description.slice(0, 4000);
+  if (raw.thumbnail?.url && raw.thumbnail.url.startsWith("https://")) {
+    sanitized.thumbnail = { url: raw.thumbnail.url };
+  }
+  if (raw.footer?.text) sanitized.footer = { text: raw.footer.text.slice(0, 2000) };
+  if (raw.timestamp) sanitized.timestamp = raw.timestamp;
+
+  return [sanitized];
 }
 
 async function editOriginalInteractionMessage(
   applicationId: string,
   token: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  fallbackTarget?: { channelId?: string; messageId?: string }
 ) {
-  await fetch(
+  const res = await fetch(
     `https://discord.com/api/v10/webhooks/${applicationId}/${token}/messages/@original`,
     {
       method: "PATCH",
@@ -110,6 +131,60 @@ async function editOriginalInteractionMessage(
       body: JSON.stringify(body),
     }
   );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    console.error("Discord PATCH @original failed:", res.status, errText);
+
+    // Fallback: edit via Bot Token if channelId & messageId are present
+    const botToken = process.env.DISCORD_BOT_TOKEN?.trim();
+    if (botToken && fallbackTarget?.channelId && fallbackTarget?.messageId) {
+      const botRes = await fetch(
+        `https://discord.com/api/v10/channels/${fallbackTarget.channelId}/messages/${fallbackTarget.messageId}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bot ${botToken}`,
+          },
+          body: JSON.stringify(body),
+        }
+      );
+      if (!botRes.ok) {
+        console.error(
+          "Discord bot PATCH fallback failed:",
+          botRes.status,
+          await botRes.text().catch(() => "")
+        );
+      }
+    }
+  }
+}
+
+async function sendFollowupMessage(
+  applicationId: string,
+  token: string,
+  content: string,
+  ephemeral = false
+) {
+  const res = await fetch(
+    `https://discord.com/api/v10/webhooks/${applicationId}/${token}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: content.slice(0, 1900),
+        flags: ephemeral ? 64 : undefined,
+      }),
+    }
+  );
+  if (!res.ok) {
+    console.error(
+      "Discord followup message failed:",
+      res.status,
+      await res.text().catch(() => "")
+    );
+  }
 }
 
 export async function POST(request: Request) {
@@ -180,6 +255,10 @@ export async function POST(request: Request) {
     const token = interaction.token;
     const actorName = discordUser?.username ? `@${discordUser.username}` : "Admin";
     const originalEmbeds = interaction.message?.embeds;
+    const fallbackTarget = {
+      channelId: interaction.message?.channel_id ?? interaction.channel_id,
+      messageId: interaction.message?.id,
+    };
     const siteUrl = getSiteUrl();
 
     if (!appId || !token) {
@@ -200,43 +279,78 @@ export async function POST(request: Request) {
           .maybeSingle();
 
         if (fetchErr) {
-          await editOriginalInteractionMessage(appId, token, {
-            embeds: updateStatusField(
-              originalEmbeds,
-              `⚠️ Error loading restaurant: ${fetchErr.message}`,
-              0xf59e0b
-            ),
-          });
+          await editOriginalInteractionMessage(
+            appId,
+            token,
+            {
+              embeds: updateStatusField(
+                originalEmbeds,
+                `⚠️ Error loading restaurant: ${fetchErr.message}`,
+                0xf59e0b
+              ),
+            },
+            fallbackTarget
+          );
+          await sendFollowupMessage(
+            appId,
+            token,
+            `⚠️ Error loading restaurant: ${fetchErr.message}`,
+            true
+          );
           return;
         }
 
         if (!restaurant) {
-          await editOriginalInteractionMessage(appId, token, {
-            embeds: updateStatusField(
-              originalEmbeds,
-              `ℹ️ Already deleted or not found (checked by ${actorName})`,
-              0x64748b
-            ),
-            components: [],
-          });
+          await editOriginalInteractionMessage(
+            appId,
+            token,
+            {
+              embeds: updateStatusField(
+                originalEmbeds,
+                `ℹ️ Already deleted or not found (checked by ${actorName})`,
+                0x64748b
+              ),
+              components: [],
+            },
+            fallbackTarget
+          );
+          await sendFollowupMessage(
+            appId,
+            token,
+            `ℹ️ That restaurant was already deleted or not found.`,
+            true
+          );
           return;
         }
 
         if (action === "rest_approve") {
-          if (!restaurant.is_approved) {
+          const alreadyApproved = Boolean(restaurant.is_approved);
+
+          if (!alreadyApproved) {
             const { error: approveErr } = await admin
               .from("restaurants")
               .update({ is_approved: true })
               .eq("id", restaurantId);
 
             if (approveErr) {
-              await editOriginalInteractionMessage(appId, token, {
-                embeds: updateStatusField(
-                  originalEmbeds,
-                  `⚠️ Failed to approve: ${approveErr.message}`,
-                  0xf59e0b
-                ),
-              });
+              await editOriginalInteractionMessage(
+                appId,
+                token,
+                {
+                  embeds: updateStatusField(
+                    originalEmbeds,
+                    `⚠️ Failed to approve: ${approveErr.message}`,
+                    0xf59e0b
+                  ),
+                },
+                fallbackTarget
+              );
+              await sendFollowupMessage(
+                appId,
+                token,
+                `⚠️ Failed to approve **${restaurant.name}**: ${approveErr.message}`,
+                true
+              );
               return;
             }
 
@@ -259,28 +373,41 @@ export async function POST(request: Request) {
             revalidatePath("/");
           }
 
-          await editOriginalInteractionMessage(appId, token, {
-            embeds: updateStatusField(
-              originalEmbeds,
-              restaurant.is_approved
-                ? `✅ Already approved (checked by ${actorName})`
-                : `✅ Approved by ${actorName}`,
-              0x10b981
-            ),
-            components: [
-              {
-                type: 1,
-                components: [
-                  {
-                    type: 2,
-                    style: 5,
-                    label: "View Live",
-                    url: `${siteUrl}/restaurants/${restaurant.slug}`,
-                  },
-                ],
-              },
-            ],
-          });
+          const liveUrl = `${siteUrl}/restaurants/${restaurant.slug}`;
+          await editOriginalInteractionMessage(
+            appId,
+            token,
+            {
+              embeds: updateStatusField(
+                originalEmbeds,
+                alreadyApproved
+                  ? `✅ Already approved (checked by ${actorName})`
+                  : `✅ Approved by ${actorName}`,
+                0x10b981
+              ),
+              components: [
+                {
+                  type: 1,
+                  components: [
+                    {
+                      type: 2,
+                      style: 5,
+                      label: "View Live",
+                      url: liveUrl,
+                    },
+                  ],
+                },
+              ],
+            },
+            fallbackTarget
+          );
+          await sendFollowupMessage(
+            appId,
+            token,
+            alreadyApproved
+              ? `ℹ️ **${restaurant.name}** was already approved.\n${liveUrl}`
+              : `✅ Approved **${restaurant.name}** by ${actorName} — now live!\n${liveUrl}`
+          );
           return;
         }
 
@@ -291,13 +418,24 @@ export async function POST(request: Request) {
           .eq("id", restaurantId);
 
         if (deleteErr) {
-          await editOriginalInteractionMessage(appId, token, {
-            embeds: updateStatusField(
-              originalEmbeds,
-              `⚠️ Failed to reject: ${deleteErr.message}`,
-              0xf59e0b
-            ),
-          });
+          await editOriginalInteractionMessage(
+            appId,
+            token,
+            {
+              embeds: updateStatusField(
+                originalEmbeds,
+                `⚠️ Failed to reject: ${deleteErr.message}`,
+                0xf59e0b
+              ),
+            },
+            fallbackTarget
+          );
+          await sendFollowupMessage(
+            appId,
+            token,
+            `⚠️ Failed to reject **${restaurant.name}**: ${deleteErr.message}`,
+            true
+          );
           return;
         }
 
@@ -319,19 +457,36 @@ export async function POST(request: Request) {
         revalidatePath("/map");
         revalidatePath("/");
 
-        await editOriginalInteractionMessage(appId, token, {
-          embeds: updateStatusField(
-            originalEmbeds,
-            `❌ Rejected & deleted by ${actorName}`,
-            0xef4444
-          ),
-          components: [],
-        });
+        await editOriginalInteractionMessage(
+          appId,
+          token,
+          {
+            embeds: updateStatusField(
+              originalEmbeds,
+              `❌ Rejected & deleted by ${actorName}`,
+              0xef4444
+            ),
+            components: [],
+          },
+          fallbackTarget
+        );
+        await sendFollowupMessage(
+          appId,
+          token,
+          `❌ Rejected & deleted **${restaurant.name}** by ${actorName}.`
+        );
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Unexpected error";
-        await editOriginalInteractionMessage(appId, token, {
-          embeds: updateStatusField(originalEmbeds, `⚠️ Error: ${msg}`, 0xf59e0b),
-        });
+        console.error("Discord interaction handler error:", err);
+        await editOriginalInteractionMessage(
+          appId,
+          token,
+          {
+            embeds: updateStatusField(originalEmbeds, `⚠️ Error: ${msg}`, 0xf59e0b),
+          },
+          fallbackTarget
+        );
+        await sendFollowupMessage(appId, token, `⚠️ Error: ${msg}`, true);
       }
     });
 
