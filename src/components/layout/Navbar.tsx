@@ -81,17 +81,19 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
             .filter((link) => link.showOnMobileBar)
             .map((link) => {
               const active = isActiveLink(link.href);
+              const Icon = link.icon;
               return (
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors ${
                     active
                       ? "bg-brand-500/15 text-brand-500"
                       : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                   }`}
                 >
-                  {link.label}
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{link.label}</span>
                 </Link>
               );
             })}
@@ -101,17 +103,19 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
         <nav className="hidden md:flex items-center gap-1" aria-label="Main navigation">
           {navLinks.map((link) => {
             const active = isActiveLink(link.href);
+            const Icon = link.icon;
             return (
               <Link
                 key={link.href}
                 href={link.href}
-                className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
                   active
                     ? "bg-brand-500/15 text-brand-500"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
                 }`}
               >
-                {link.label}
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{link.label}</span>
               </Link>
             );
           })}
@@ -220,42 +224,9 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
       {/* Mobile Dropdown Menu */}
       {mobileOpen && (
         <div className="md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3 shadow-lg dark:border-slate-800 dark:bg-slate-950">
-          <nav className="flex flex-col space-y-1">
-            {navLinks.map((link) => {
-              const active = isActiveLink(link.href);
-              const Icon = link.icon;
-              return (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                    active
-                      ? "bg-brand-500/15 text-brand-500"
-                      : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0 text-brand-500" />
-                  <span>{link.label}</span>
-                </Link>
-              );
-            })}
-          </nav>
-
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1">
+          <div className="space-y-1">
             {profile && (
               <>
-                <Link
-                  href="/stats"
-                  className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                    isActiveLink("/stats")
-                      ? "bg-brand-500/15 text-brand-500"
-                      : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <BarChart3 className="h-4 w-4 shrink-0 text-brand-500" />
-                  <span>My Statistics</span>
-                </Link>
-
                 <Link
                   href="/settings"
                   className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -278,15 +249,27 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
                 </Link>
 
                 <Link
-                  href="/settings"
+                  href="/my-places"
                   className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
-                    isActiveLink("/settings")
+                    isActiveLink("/my-places")
                       ? "bg-brand-500/15 text-brand-500"
                       : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                   }`}
                 >
-                  <Settings className="h-4 w-4 shrink-0 text-brand-500" />
-                  <span>Settings</span>
+                  <Bookmark className="h-4 w-4 shrink-0 text-brand-500" />
+                  <span>My Places</span>
+                </Link>
+
+                <Link
+                  href="/stats"
+                  className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                    isActiveLink("/stats")
+                      ? "bg-brand-500/15 text-brand-500"
+                      : "text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  }`}
+                >
+                  <BarChart3 className="h-4 w-4 shrink-0 text-brand-500" />
+                  <span>My Statistics</span>
                 </Link>
 
                 {profile.role === "admin" && (

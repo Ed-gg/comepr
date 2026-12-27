@@ -12,10 +12,11 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser } from "@/lib/auth-server";
+import { getGooglePlaceReviews } from "@/lib/google-reviews";
 import { StarRating } from "@/components/restaurants/StarRating";
 import { RestaurantActions } from "@/components/restaurants/RestaurantActions";
 import { PhotoGallery } from "@/components/restaurants/PhotoGallery";
-import { Avatar } from "@/components/profile/Avatar";
+import { GoogleReviewsList } from "@/components/restaurants/GoogleReviewsList";
 import { formatPriceRange, getStatusBadge } from "@/lib/restaurants";
 
 export default async function RestaurantDetailsPage({
@@ -39,75 +40,65 @@ export default async function RestaurantDetailsPage({
   let visitCount = 0;
   let isFavorite = false;
   let isWantToVisit = false;
-  let userReview: {
-    id: string;
-    rating: number;
-    title: string | null;
-    body: string | null;
-    private_notes: string | null;
-  } | null = null;
   let userLists: { id: string; title: string }[] = [];
+  let initialCollectionIds: string[] = [];
 
   if (user) {
-    const [
-      { count: vCount },
-      { data: fav },
-      { data: want },
-      { data: uReview },
-      { data: lists },
-    ] = await Promise.all([
-      supabase
-        .from("visits")
-        .select("id", { count: "exact", head: true })
-        .eq("user_id", user.id)
-        .eq("restaurant_id", restaurant.id),
-      supabase
-        .from("favorites")
-        .select("restaurant_id")
-        .eq("user_id", user.id)
-        .eq("restaurant_id", restaurant.id)
-        .maybeSingle(),
-      supabase
-        .from("want_to_visit")
-        .select("id")
-        .eq("user_id", user.id)
-        .eq("restaurant_id", restaurant.id)
-        .maybeSingle(),
-      supabase
-        .from("reviews")
-        .select("id, rating, title, body, private_notes")
-        .eq("user_id", user.id)
-        .eq("restaurant_id", restaurant.id)
-        .maybeSingle(),
-      supabase
-        .from("custom_lists")
-        .select("id, title")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("recently_viewed")
-        .upsert(
-          { user_id: user.id, restaurant_id: restaurant.id, viewed_at: new Date().toISOString() },
-          { onConflict: "user_id,restaurant_id" }
-        ),
-    ]);
+    const [{ count: vCount }, { data: fav }, { data: want }, { data: lists }] =
+      await Promise.all([
+        supabase
+          .from("visits")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", user.id)
+          .eq("restaurant_id", restaurant.id),
+        supabase
+          .from("favorites")
+          .select("restaurant_id")
+          .eq("user_id", user.id)
+          .eq("restaurant_id", restaurant.id)
+          .maybeSingle(),
+        supabase
+          .from("want_to_visit")
+          .select("id")
+          .eq("user_id", user.id)
+          .eq("restaurant_id", restaurant.id)
+          .maybeSingle(),
+        supabase
+          .from("custom_lists")
+          .select("id, title")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false }),
+        supabase
+          .from("recently_viewed")
+          .upsert(
+            { user_id: user.id, restaurant_id: restaurant.id, viewed_at: new Date().toISOString() },
+            { onConflict: "user_id,restaurant_id" }
+          ),
+      ]);
 
     visitCount = vCount ?? 0;
     isFavorite = Boolean(fav);
     isWantToVisit = Boolean(want);
-    userReview = uReview ?? null;
     userLists = lists ?? [];
+
+    if (userLists.length > 0) {
+      const { data: existingLinks } = await supabase
+        .from("list_items")
+        .select("list_id")
+        .eq("restaurant_id", restaurant.id)
+        .in(
+          "list_id",
+          userLists.map((l) => l.id)
+        );
+      initialCollectionIds = (existingLinks ?? []).map((row) => row.list_id);
+    }
   }
 
   const hasVisited = visitCount > 0;
 
-  const [{ data: reviews }, { data: socialLinks }, { data: galleryPhotos }, { data: tagLinks }] =
+  const [googleReviews, { data: socialLinks }, { data: galleryPhotos }, { data: tagLinks }] =
     await Promise.all([
-      supabase
-        .from("reviews")
-        .select("*, profile:profiles(username, full_name, avatar_url)")
-        .eq("restaurant_id", restaurant.id)
-        .order("created_at", { ascending: false }),
+      getGooglePlaceReviews(restaurant.google_place_id),
       supabase.from("restaurant_social_links").select("*").eq("restaurant_id", restaurant.id),
       supabase
         .from("restaurant_photos")
@@ -208,35 +199,34 @@ export default async function RestaurantDetailsPage({
             )}
           </div>
 
-          {/* Separate Ratings Cards */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                ComePR Community Rating
-              </p>
-              <div className="mt-2 flex items-center gap-2">
-                <StarRating rating={restaurant.comepr_avg_rating} size="md" />
+          {/* Google Maps Rating Card */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+              Google Maps Rating
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              <StarRating rating={restaurant.google_rating} size="md" />
+              {restaurant.google_review_count !== null && (
                 <span className="text-xs text-slate-500">
-                  ({restaurant.comepr_review_count}{" "}
-                  {restaurant.comepr_review_count === 1 ? "review" : "reviews"})
+                  ({restaurant.google_review_count}{" "}
+                  {restaurant.google_review_count === 1 ? "review" : "reviews"})
                 </span>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Google Rating (Separate)
-              </p>
-              <div className="mt-2 flex items-center gap-2">
-                <StarRating rating={restaurant.google_rating} size="md" />
-                {restaurant.google_review_count !== null && (
-                  <span className="text-xs text-slate-500">
-                    ({restaurant.google_review_count} reviews)
-                  </span>
-                )}
-              </div>
+              )}
             </div>
           </div>
+
+          {/* Mark Visited / Actions */}
+          <RestaurantActions
+            restaurantId={restaurant.id}
+            slug={restaurant.slug}
+            isLoggedIn={Boolean(user)}
+            isVisited={hasVisited}
+            visitCount={visitCount}
+            isFavorite={isFavorite}
+            isWantToVisit={isWantToVisit}
+            userLists={userLists}
+            initialCollectionIds={initialCollectionIds}
+          />
 
           {/* Photo Gallery */}
           <PhotoGallery
@@ -246,64 +236,10 @@ export default async function RestaurantDetailsPage({
             photos={galleryPhotos ?? []}
             canEdit={Boolean(user)}
           />
-
-          {/* Reviews Section */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-xl font-bold">Community Reviews</h2>
-            {!reviews || reviews.length === 0 ? (
-              <p className="mt-3 text-sm text-slate-500">
-                No ComePR reviews yet. Be the first to rate and review this spot!
-              </p>
-            ) : (
-              <div className="mt-4 space-y-4">
-                {reviews.map((rev) => {
-                  const displayName =
-                    rev.profile?.full_name || rev.profile?.username || "ComePR User";
-                  return (
-                    <div
-                      key={rev.id}
-                      className="flex items-start gap-3 border-b border-slate-100 pb-4 last:border-0 last:pb-0 dark:border-slate-800"
-                    >
-                      <Avatar
-                        src={rev.profile?.avatar_url}
-                        name={displayName}
-                        size="md"
-                        className="mt-0.5 ring-1 ring-slate-200 dark:ring-slate-700"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm font-semibold">{displayName}</span>
-                          <StarRating rating={rev.rating} />
-                        </div>
-                        {rev.title && <p className="mt-1 text-sm font-semibold">{rev.title}</p>}
-                        {rev.body && (
-                          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                            {rev.body}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
 
-        {/* Sidebar Info + Interactive Actions */}
+        {/* Sidebar Info + Google Maps Reviews */}
         <aside className="space-y-4">
-          <RestaurantActions
-            restaurantId={restaurant.id}
-            slug={restaurant.slug}
-            isLoggedIn={Boolean(user)}
-            isVisited={hasVisited}
-            visitCount={visitCount}
-            isFavorite={isFavorite}
-            isWantToVisit={isWantToVisit}
-            userReview={userReview}
-            userLists={userLists}
-          />
-
           <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3 text-sm dark:border-slate-800 dark:bg-slate-900">
             <h3 className="font-bold text-base">Location &amp; Contact</h3>
             <p className="flex items-start gap-2 text-slate-600 dark:text-slate-300">
@@ -381,6 +317,38 @@ export default async function RestaurantDetailsPage({
               <Clock className="h-3.5 w-3.5" />
               <span>Check Google Maps link for latest hours.</span>
             </div>
+          </div>
+
+          {/* Google Maps Reviews (under Location & Contact) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-bold text-base">Google Maps Reviews</h3>
+              <a
+                href={mapsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-brand-500 hover:underline"
+              >
+                See all <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+
+            {googleReviews.length === 0 ? (
+              <p className="mt-3 text-xs text-slate-500">
+                No Google Maps reviews available to preview right now.{" "}
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-brand-500 hover:underline"
+                >
+                  Open in Google Maps
+                </a>{" "}
+                to view reviews.
+              </p>
+            ) : (
+              <GoogleReviewsList reviews={googleReviews} />
+            )}
           </div>
         </aside>
       </div>

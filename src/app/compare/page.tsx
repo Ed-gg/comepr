@@ -77,19 +77,13 @@ export default async function ComparePage({
                 ))}
               </tr>
               <tr>
-                <td className="p-4 font-medium text-slate-500">ComePR Rating</td>
-                {items.map((r) => (
-                  <td key={r.id} className="p-4">
-                    <StarRating rating={r.comepr_avg_rating} />
-                    <span className="ml-1 text-xs text-slate-400">({r.comepr_review_count})</span>
-                  </td>
-                ))}
-              </tr>
-              <tr>
                 <td className="p-4 font-medium text-slate-500">Google Rating</td>
                 {items.map((r) => (
                   <td key={r.id} className="p-4">
                     <StarRating rating={r.google_rating} />
+                    {r.google_review_count !== null && (
+                      <span className="ml-1 text-xs text-slate-400">({r.google_review_count})</span>
+                    )}
                   </td>
                 ))}
               </tr>

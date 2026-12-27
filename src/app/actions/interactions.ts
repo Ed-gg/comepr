@@ -232,6 +232,7 @@ export async function createCollection(formData: FormData) {
   });
 
   revalidatePath("/collections");
+  revalidatePath("/my-places");
 }
 
 export async function deleteCollection(listId: string) {
@@ -243,28 +244,35 @@ export async function deleteCollection(listId: string) {
 
   await supabase.from("custom_lists").delete().eq("id", listId).eq("user_id", user.id);
   revalidatePath("/collections");
+  revalidatePath("/my-places");
 }
 
-export async function addToCollection(formData: FormData) {
+export async function addToCollection(
+  formData: FormData
+): Promise<{ ok?: boolean; error?: string }> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  if (!user) return { error: "Please log in to add to a collection." };
 
-  const listId = String(formData.get("list_id"));
-  const restaurantId = String(formData.get("restaurant_id"));
+  const listId = String(formData.get("list_id") || "");
+  const restaurantId = String(formData.get("restaurant_id") || "");
   const slug = String(formData.get("slug") || "");
 
-  if (!listId) return;
+  if (!listId || !restaurantId) return { error: "Please select a collection." };
 
-  await supabase.from("list_items").upsert(
+  const { error } = await supabase.from("list_items").upsert(
     { list_id: listId, restaurant_id: restaurantId },
     { onConflict: "list_id,restaurant_id" }
   );
 
+  if (error) return { error: error.message };
+
   if (slug) revalidatePath(`/restaurants/${slug}`);
   revalidatePath("/collections");
+  revalidatePath("/my-places");
+  return { ok: true };
 }
 
 export async function removeFromCollection(listId: string, restaurantId: string, listSlug: string) {
@@ -281,4 +289,5 @@ export async function removeFromCollection(listId: string, restaurantId: string,
     .eq("restaurant_id", restaurantId);
 
   revalidatePath(`/collections/${listSlug}`);
+  revalidatePath("/my-places");
 }

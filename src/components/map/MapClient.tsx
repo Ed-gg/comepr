@@ -92,9 +92,6 @@ export function MapClient({
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
           <h1 className="text-3xl font-bold">Interactive Puerto Rico Map</h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Showing {filtered.length} mapped spots across the island.
-          </p>
         </div>
 
         {/* Legend */}

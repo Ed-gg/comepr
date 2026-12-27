@@ -2,7 +2,8 @@ import Link from "next/link";
 import { Search, MapPin, Sparkles, UtensilsCrossed, Compass, ArrowRight } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
-import { compareByComeprRating } from "@/lib/restaurants";
+import { BestPlacesNearMeButton } from "@/components/home/BestPlacesNearMeButton";
+import { compareByGoogleRating } from "@/lib/restaurants";
 import { getCachedCatalog } from "@/lib/restaurants-server";
 import { getCurrentUser } from "@/lib/auth-server";
 import type { Restaurant } from "@/types/database";
@@ -49,7 +50,7 @@ export default async function HomePage() {
   const recent = allRestaurants.slice(0, 4);
   const localSpotlight = allRestaurants.filter((r) => r.is_local_business).slice(0, 4);
   const topRated = [...allRestaurants]
-    .sort(compareByComeprRating)
+    .sort(compareByGoogleRating)
     .slice(0, 4);
 
   const FEATURED_CUISINES = [
@@ -97,7 +98,7 @@ export default async function HomePage() {
                 <input
                   type="text"
                   name="q"
-                  placeholder='Try "pizza in san juan", "tacos en aguadilla", or "ramen"...'
+                  placeholder="Search restaurants, cuisines, or towns..."
                   className="w-full bg-transparent py-2.5 text-sm focus:outline-none dark:text-white"
                 />
               </div>
@@ -109,25 +110,8 @@ export default async function HomePage() {
               </button>
             </form>
 
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-              <span>Try:</span>
-              {[
-                "pizza in san juan",
-                "tacos en dorado",
-                "best seafood in ponce",
-                "cheap brunch in aguada",
-              ].map((example) => (
-                <Link
-                  key={example}
-                  href={`/explore?q=${encodeURIComponent(example)}`}
-                  className="rounded-full bg-white/80 px-2.5 py-1 font-medium text-slate-600 ring-1 ring-slate-200 transition-colors hover:bg-brand-500/10 hover:text-brand-600 hover:ring-brand-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700 dark:hover:text-brand-400"
-                >
-                  {example}
-                </Link>
-              ))}
-            </div>
-
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm">
+              <BestPlacesNearMeButton />
               <Link
                 href="/explore"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800"

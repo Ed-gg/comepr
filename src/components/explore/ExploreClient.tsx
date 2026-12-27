@@ -21,7 +21,7 @@ import {
   Star,
 } from "lucide-react";
 import type { Restaurant, Municipality } from "@/types/database";
-import type { ParsedSearchQuery } from "@/lib/restaurants";
+import { NEARBY_RADIUS_MILES, type ParsedSearchQuery } from "@/lib/restaurants";
 import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
 import { FilterDropdown, type FilterDropdownOption } from "@/components/ui/FilterDropdown";
 
@@ -40,6 +40,7 @@ interface ExploreClientProps {
   wantIds: string[];
   initialInterpreted?: ParsedSearchQuery | null;
   initialIslandWideCount?: number;
+  initialCoords?: { lat: number; lng: number } | null;
   initialFilters: {
     q: string;
     municipalityId: string;
@@ -129,14 +130,6 @@ const QUICK_PICK_TAGS = [
 
 const QUICK_PICK_TOWNS = ["San Juan", "Aguada", "Aguadilla", "Rincón", "Mayagüez", "Ponce"];
 
-const SEARCH_EXAMPLES = [
-  "pizza in san juan",
-  "tacos en dorado",
-  "best seafood in ponce",
-  "cheap brunch in aguada",
-  "coffee in rincon",
-];
-
 function getTagGroup(tag: string): string {
   if (CUISINE_GROUP_SET.has(tag)) return "Cuisines";
   if (FOOD_DRINK_GROUP_SET.has(tag)) return "Food & Drink";
@@ -158,6 +151,7 @@ export function ExploreClient({
   wantIds,
   initialInterpreted = null,
   initialIslandWideCount = 0,
+  initialCoords = null,
   initialFilters,
 }: ExploreClientProps) {
   const router = useRouter();
@@ -170,8 +164,10 @@ export function ExploreClient({
   const [islandWideCount, setIslandWideCount] = useState(initialIslandWideCount);
   const [loading, setLoading] = useState(false);
 
-  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(initialCoords);
   const [nearbyOnly, setNearbyOnly] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [locationDenied, setLocationDenied] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [query, setQuery] = useState(initialFilters.q);
@@ -230,6 +226,7 @@ export function ExploreClient({
 
   // Automatically recommend nearby places if location is available and no filter params were passed
   useEffect(() => {
+    if (initialCoords) return;
     const hasFilterParams = Boolean(
       initialFilters.q ||
         initialFilters.municipalityId ||
@@ -241,12 +238,13 @@ export function ExploreClient({
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+          setLocationDenied(false);
           if (!hasFilterParams) {
             setNearbyOnly(true);
           }
         },
         () => {
-          // Location declined or unavailable; keep showing all of PR
+          setLocationDenied(true);
         },
         { timeout: 6000 }
       );
@@ -254,6 +252,23 @@ export function ExploreClient({
     // Run once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function requestLocation() {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return;
+    setLocating(true);
+    setLocationDenied(false);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setLocating(false);
+      },
+      () => {
+        setLocationDenied(true);
+        setLocating(false);
+      },
+      { timeout: 6000 }
+    );
+  }
 
   // Build API query string helper
   function buildApiParams(overrides?: { page?: number; random?: boolean }) {
@@ -392,7 +407,6 @@ export function ExploreClient({
     if (userCoords) opts.push({ value: "closest", label: "Closest to Me" });
     opts.push(
       { value: "google_rating", label: "Highest Rated" },
-      { value: "comepr_rating", label: "Highest ComePR Rating" },
       { value: "name", label: "Name (A–Z)" }
     );
     return opts;
@@ -450,6 +464,8 @@ export function ExploreClient({
   }
 
   const isShowingNearby = nearbyOnly && userCoords && !query && !municipalityId && !cuisine;
+  const isNearMeSearch = Boolean(interpreted?.nearMe && userCoords && !municipalityId && !interpreted?.municipalityId);
+  const isTownRadiusSearch = Boolean(interpreted?.municipalityName && !municipalityId);
 
   return (
     <div
@@ -460,40 +476,45 @@ export function ExploreClient({
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div>
           <h1 className="text-3xl font-extrabold">Explore Restaurants</h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Showing <strong className="text-slate-900 dark:text-white">{total}</strong>{" "}
-            {isShowingNearby ? (
-              <>
-                recommended nearby places{" "}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNearbyOnly(false);
-                    setPage(1);
-                  }}
-                  className="ml-1 font-semibold text-brand-500 hover:underline"
-                >
-                  Show all PR
-                </button>
-              </>
-            ) : (
-              <>
-                of {totalCatalog} places across Puerto Rico
-                {userCoords && !query && !municipalityId && !cuisine && (
+          {(isNearMeSearch ||
+            isTownRadiusSearch ||
+            isShowingNearby ||
+            (userCoords && !query && !municipalityId && !cuisine)) && (
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              {isNearMeSearch ? (
+                <>Within {NEARBY_RADIUS_MILES} mi of you</>
+              ) : isTownRadiusSearch ? (
+                <>
+                  In &amp; within {NEARBY_RADIUS_MILES} mi of {interpreted!.municipalityName}
+                </>
+              ) : isShowingNearby ? (
+                <>
+                  Recommended nearby{" "}
                   <button
                     type="button"
                     onClick={() => {
-                      setNearbyOnly(true);
+                      setNearbyOnly(false);
                       setPage(1);
                     }}
-                    className="ml-2 font-semibold text-brand-500 hover:underline"
+                    className="ml-1 font-semibold text-brand-500 hover:underline"
                   >
-                    Show nearby
+                    Show all PR
                   </button>
-                )}
-              </>
-            )}
-          </p>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNearbyOnly(true);
+                    setPage(1);
+                  }}
+                  className="font-semibold text-brand-500 hover:underline"
+                >
+                  Show nearby
+                </button>
+              )}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -567,7 +588,7 @@ export function ExploreClient({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder='Try "pizza in san juan", "best seafood in ponce", or "tacos"...'
+              placeholder="Search restaurants, cuisines, or towns..."
               className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-9 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
             {loading ? (
@@ -607,8 +628,8 @@ export function ExploreClient({
           </button>
         </div>
 
-        {/* Smart parsed pills OR quick natural-language examples */}
-        {interpreted?.isNatural && interpreted.labels.length > 0 ? (
+        {/* Smart parsed pills (plus location prompt for "near me" when coords are unavailable) */}
+        {interpreted?.isNatural && interpreted.labels.length > 0 && (
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
             <span className="inline-flex items-center gap-1 font-medium text-slate-400">
               <Sparkles className="h-3.5 w-3.5 text-brand-500" /> Searching:
@@ -625,27 +646,23 @@ export function ExploreClient({
                 {item.label}
               </span>
             ))}
-          </div>
-        ) : !query ? (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-slate-400">Try:</span>
-            {SEARCH_EXAMPLES.map((example) => (
+            {interpreted.nearMe && !userCoords && !municipalityId && !interpreted.municipalityId && (
               <button
-                key={example}
                 type="button"
-                onClick={() => {
-                  setQuery(example);
-                  setDebouncedQuery(example);
-                  setNearbyOnly(false);
-                  setPage(1);
-                }}
-                className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600 transition-colors hover:bg-brand-500/15 hover:text-brand-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-brand-400"
+                onClick={requestLocation}
+                disabled={locating}
+                className="inline-flex items-center gap-1 rounded-full border border-brand-300 bg-white px-2.5 py-0.5 font-semibold text-brand-600 transition-colors hover:bg-brand-50 disabled:opacity-60 dark:border-brand-800 dark:bg-slate-950 dark:text-brand-400 dark:hover:bg-brand-950/40"
               >
-                {example}
+                {locating ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <MapPin className="h-3 w-3" />
+                )}
+                {locationDenied ? "Location blocked — retry" : "Enable location"}
               </button>
-            ))}
+            )}
           </div>
-        ) : null}
+        )}
 
         {/* Collapsible Filter Controls */}
         <div className={`${filtersOpen ? "block" : "hidden"} lg:block mt-3 space-y-3`}>
@@ -739,13 +756,6 @@ export function ExploreClient({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={handleRandomTown}
-                className="inline-flex sm:hidden items-center gap-1 text-xs font-semibold text-brand-500"
-              >
-                <MapPin className="h-3.5 w-3.5" /> Random Town
-              </button>
-              <button
-                type="button"
                 onClick={clearFilters}
                 className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
               >
@@ -759,11 +769,14 @@ export function ExploreClient({
       {/* Results */}
       {items.length === 0 ? (
         <div className="mt-10 rounded-2xl border border-dashed border-slate-300 p-12 text-center dark:border-slate-700">
-          {interpreted?.municipalityName && islandWideCount > 0 ? (
+          {interpreted && (interpreted.municipalityName || interpreted.nearMe) && islandWideCount > 0 ? (
             <>
               <p className="font-semibold">
-                No {interpreted.foodQuery || "matching"} spots found in{" "}
-                {interpreted.municipalityName} yet.
+                No {interpreted.foodQuery || "matching"} spots found{" "}
+                {interpreted.municipalityName
+                  ? `within ${NEARBY_RADIUS_MILES} mi of ${interpreted.municipalityName}`
+                  : `within ${NEARBY_RADIUS_MILES} mi of you`}{" "}
+                yet.
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button

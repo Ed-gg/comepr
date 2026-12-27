@@ -18,24 +18,19 @@ export function Footer() {
               <li><Link href="/" className="hover:text-brand-500">Home</Link></li>
               <li><Link href="/explore" className="hover:text-brand-500">Explore Restaurants</Link></li>
               <li><Link href="/map" className="hover:text-brand-500">Interactive PR Map</Link></li>
-              <li><Link href="/tracker" className="hover:text-brand-500">78-Municipality Tracker</Link></li>
             </ul>
           </div>
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Your Food Life</h3>
             <ul className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-400">
-              <li><Link href="/visited" className="hover:text-brand-500">Visited Places</Link></li>
-              <li><Link href="/want-to-visit" className="hover:text-brand-500">Want to Visit</Link></li>
-              <li><Link href="/journal" className="hover:text-brand-500">Food Journal</Link></li>
-              <li><Link href="/rankings" className="hover:text-brand-500">Personal Rankings</Link></li>
               <li><Link href="/stats" className="hover:text-brand-500">Statistics Dashboard</Link></li>
             </ul>
           </div>
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Community</h3>
             <ul className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-400">
-              <li><Link href="/restaurants/new" className="hover:text-brand-500">Add a Restaurant</Link></li>
-              <li><Link href="/collections" className="hover:text-brand-500">Collections</Link></li>
+              <li><Link href="/add" className="hover:text-brand-500">Add a Restaurant</Link></li>
+              <li><Link href="/my-places?tab=collections" className="hover:text-brand-500">Collections</Link></li>
               <li><Link href="/settings" className="hover:text-brand-500">Account Settings</Link></li>
             </ul>
           </div>

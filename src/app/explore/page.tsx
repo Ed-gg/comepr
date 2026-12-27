@@ -15,6 +15,8 @@ interface ExplorePageProps {
     price?: string;
     sort?: string;
     page?: string;
+    lat?: string;
+    lng?: string;
   }>;
 }
 
@@ -49,6 +51,14 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
   const initialSort =
     params.sort === "highest_rated" ? "google_rating" : params.sort || "discover";
   const initialPage = Math.max(1, Number(params.page || 1) || 1);
+  const initialLat =
+    params.lat !== undefined && params.lat !== "" && Number.isFinite(Number(params.lat))
+      ? Number(params.lat)
+      : null;
+  const initialLng =
+    params.lng !== undefined && params.lng !== "" && Number.isFinite(Number(params.lng))
+      ? Number(params.lng)
+      : null;
 
   const initialResult = queryCatalog(catalog, {
     q: initialQuery,
@@ -58,6 +68,8 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
     sort: initialSort,
     page: initialPage,
     pageSize: 15,
+    lat: initialLat,
+    lng: initialLng,
   });
 
   return (
@@ -76,6 +88,11 @@ export default async function ExplorePage({ searchParams }: ExplorePageProps) {
       wantIds={wantIds}
       initialInterpreted={initialResult.interpreted ?? null}
       initialIslandWideCount={initialResult.islandWideCount ?? 0}
+      initialCoords={
+        initialLat !== null && initialLng !== null
+          ? { lat: initialLat, lng: initialLng }
+          : null
+      }
       initialFilters={{
         q: initialQuery,
         municipalityId: initialMunicipality,

@@ -5,6 +5,7 @@ import {
   compareByComeprRating,
   compareByGoogleRating,
   getRestaurantSearchScore,
+  NEARBY_RADIUS_MILES,
   normalizeSearchText,
   parseNaturalLanguageQuery,
   type ParsedSearchQuery,
@@ -91,7 +92,6 @@ export interface CatalogQueryResult {
 const CATALOG_VERSION = 2;
 const CATALOG_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const BATCH_SIZE = 1000;
-const NEARBY_RADIUS_MILES = 15;
 
 const globalCache = globalThis as unknown as {
   __comeprCatalogCache?: CatalogData;
@@ -366,18 +366,39 @@ export function queryCatalog(
       : "";
 
   const q = parsed ? parsed.foodQuery : "";
-  const municipalityId = explicitMunicipality || (parsed?.municipalityId ?? "");
+  const inferredTown =
+    !explicitMunicipality && parsed?.municipalityId
+      ? catalog.municipalityById.get(Number(parsed.municipalityId)) ?? null
+      : null;
   const cuisineNorm = normalizeSearchText(params.cuisine);
   const price = explicitPrice || (parsed?.price ?? "");
   const sort = explicitSort || (parsed?.sort ?? "") || "discover";
   const status = params.status || "all";
   const pageSize = Math.min(Math.max(params.pageSize ?? 15, 1), 60);
   const hasCoords = typeof params.lat === "number" && typeof params.lng === "number";
-  const useNearby = Boolean(
-    params.nearby && hasCoords && !rawQuery && !municipalityId && !cuisineNorm
-  );
 
-  const scored: { item: CatalogRestaurant; score: number }[] = [];
+  // Location-based search anchor:
+  // 1) Explicit "in/near <town>" search -> radius around that municipality center (includes nearby towns!)
+  // 2) "near me" / "nearby" search -> radius around user's coordinates
+  // 3) Browse-nearby mode (no search/filters) -> radius around user's coordinates
+  const useTownRadius = Boolean(inferredTown);
+  const useNearMeRadius = Boolean(parsed?.nearMe && hasCoords && !explicitMunicipality && !inferredTown);
+  const useBrowseNearby = Boolean(
+    params.nearby && hasCoords && !rawQuery && !explicitMunicipality && !cuisineNorm
+  );
+  const anchorLat = useTownRadius
+    ? inferredTown!.latitude
+    : hasCoords
+    ? params.lat!
+    : null;
+  const anchorLng = useTownRadius
+    ? inferredTown!.longitude
+    : hasCoords
+    ? params.lng!
+    : null;
+  const useRadiusFilter = useTownRadius || useNearMeRadius || useBrowseNearby;
+
+  const scored: { item: CatalogRestaurant; score: number; dist: number }[] = [];
   let islandWideCount = 0;
 
   for (const r of catalog.restaurants) {
@@ -406,22 +427,34 @@ export function queryCatalog(
       : 1;
     if (score === 0) continue;
 
-    if (municipalityId && String(r.municipality_id) !== municipalityId) {
-      // Track how many matches exist island-wide if a town filter was inferred from text
-      if (interpreted?.municipalityId && !explicitMunicipality && q) {
-        islandWideCount++;
-      }
+    // Dropdown selection stays exact to the chosen municipality
+    if (explicitMunicipality && String(r.municipality_id) !== explicitMunicipality) {
       continue;
     }
 
-    if (useNearby) {
-      if (typeof r.latitude !== "number" || typeof r.longitude !== "number") continue;
-      if (getDistanceMiles(params.lat!, params.lng!, r.latitude, r.longitude) > NEARBY_RADIUS_MILES) {
+    let dist = 9999;
+    if (
+      anchorLat !== null &&
+      anchorLng !== null &&
+      typeof r.latitude === "number" &&
+      typeof r.longitude === "number"
+    ) {
+      dist = getDistanceMiles(anchorLat, anchorLng, r.latitude, r.longitude);
+    }
+
+    if (useRadiusFilter) {
+      const inTargetTown =
+        useTownRadius && inferredTown && r.municipality_id === inferredTown.id;
+      const withinRadius = dist <= NEARBY_RADIUS_MILES;
+      if (!inTargetTown && !withinRadius) {
+        if ((useTownRadius || useNearMeRadius) && q) {
+          islandWideCount++;
+        }
         continue;
       }
     }
 
-    scored.push({ item: r, score });
+    scored.push({ item: r, score, dist });
   }
 
   if (params.random) {
@@ -442,26 +475,23 @@ export function queryCatalog(
 
   let ordered: CatalogRestaurant[];
 
-  if (sort === "closest" && hasCoords) {
+  if (sort === "closest" && anchorLat !== null && anchorLng !== null) {
     ordered = scored
-      .map((s) => s.item)
       .sort((a, b) => {
-        const dA =
-          typeof a.latitude === "number" && typeof a.longitude === "number"
-            ? getDistanceMiles(params.lat!, params.lng!, a.latitude, a.longitude)
-            : 9999;
-        const dB =
-          typeof b.latitude === "number" && typeof b.longitude === "number"
-            ? getDistanceMiles(params.lat!, params.lng!, b.latitude, b.longitude)
-            : 9999;
-        return dA - dB;
-      });
+        if (q && b.score !== a.score) return b.score - a.score;
+        return a.dist - b.dist;
+      })
+      .map((s) => s.item);
   } else if (sort === "google_rating") {
     ordered = scored
-      .map((s) => s.item)
-      .sort((a, b) =>
-        compareByGoogleRating(a as unknown as Restaurant, b as unknown as Restaurant)
-      );
+      .sort((a, b) => {
+        if (q && b.score !== a.score) return b.score - a.score;
+        return compareByGoogleRating(
+          a.item as unknown as Restaurant,
+          b.item as unknown as Restaurant
+        );
+      })
+      .map((s) => s.item);
   } else if (sort === "comepr_rating") {
     ordered = scored
       .map((s) => s.item)
@@ -480,6 +510,8 @@ export function queryCatalog(
         );
       })
       .map((s) => s.item);
+  } else if (useTownRadius) {
+    ordered = scored.sort((a, b) => a.dist - b.dist).map((s) => s.item);
   } else if (typeof params.seed === "number" && params.seed > 0) {
     const seed = params.seed;
     ordered = scored

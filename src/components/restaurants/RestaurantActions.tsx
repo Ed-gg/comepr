@@ -1,16 +1,24 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Check, Heart, Bookmark, Star, FolderPlus, X, Trash2 } from "lucide-react";
+import {
+  Check,
+  CheckCircle2,
+  Heart,
+  Bookmark,
+  FolderHeart,
+  FolderPlus,
+  Loader2,
+  X,
+} from "lucide-react";
 import {
   toggleFavorite,
   toggleWantToVisit,
   logVisit,
-  upsertReview,
-  deleteReview,
   addToCollection,
 } from "@/app/actions/interactions";
+import { FilterDropdown, type FilterDropdownOption } from "@/components/ui/FilterDropdown";
 
 interface RestaurantActionsProps {
   restaurantId: string;
@@ -20,14 +28,8 @@ interface RestaurantActionsProps {
   visitCount: number;
   isFavorite: boolean;
   isWantToVisit: boolean;
-  userReview: {
-    id: string;
-    rating: number;
-    title: string | null;
-    body: string | null;
-    private_notes: string | null;
-  } | null;
   userLists: { id: string; title: string }[];
+  initialCollectionIds?: string[];
 }
 
 export function RestaurantActions({
@@ -38,19 +40,72 @@ export function RestaurantActions({
   visitCount,
   isFavorite,
   isWantToVisit,
-  userReview,
   userLists,
+  initialCollectionIds = [],
 }: RestaurantActionsProps) {
   const [showVisitModal, setShowVisitModal] = useState(false);
-  const [showReviewForm, setShowReviewForm] = useState(false);
-  const [rating, setRating] = useState<number>(userReview?.rating ?? 4.5);
+  const [selectedListId, setSelectedListId] = useState("");
+  const [savedListIds, setSavedListIds] = useState<string[]>(initialCollectionIds);
+  const [addingToList, setAddingToList] = useState(false);
+  const [collectionFeedback, setCollectionFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  const collectionOptions = useMemo<FilterDropdownOption[]>(
+    () =>
+      userLists.map((list) => ({
+        value: list.id,
+        label: list.title,
+        sublabel: savedListIds.includes(list.id) ? "Already in collection" : undefined,
+      })),
+    [userLists, savedListIds]
+  );
+
+  async function handleAddToCollection() {
+    if (!selectedListId) return;
+    const list = userLists.find((l) => l.id === selectedListId);
+    setAddingToList(true);
+    setCollectionFeedback(null);
+
+    try {
+      const fd = new FormData();
+      fd.set("list_id", selectedListId);
+      fd.set("restaurant_id", restaurantId);
+      fd.set("slug", slug);
+
+      const res = await addToCollection(fd);
+      if (res?.error) {
+        setCollectionFeedback({ type: "error", message: res.error });
+      } else {
+        setSavedListIds((prev) =>
+          prev.includes(selectedListId) ? prev : [...prev, selectedListId]
+        );
+        setCollectionFeedback({
+          type: "success",
+          message: list
+            ? `Added to "${list.title}"`
+            : "Added to collection",
+        });
+        setSelectedListId("");
+      }
+    } catch (err) {
+      setCollectionFeedback({
+        type: "error",
+        message:
+          err instanceof Error ? err.message : "Could not add to collection.",
+      });
+    } finally {
+      setAddingToList(false);
+    }
+  }
 
   if (!isLoggedIn) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm dark:border-slate-800 dark:bg-slate-900">
-        <p className="font-semibold">Track your visit &amp; rate this spot</p>
+        <p className="font-semibold">Track your visits</p>
         <p className="mt-1 text-slate-500 dark:text-slate-400">
-          Log in to mark restaurants visited, save to Want to Visit, and write reviews.
+          Log in to mark restaurants visited, save to Want to Visit, and keep your personal food journal.
         </p>
         <Link
           href="/login"
@@ -112,112 +167,63 @@ export function RestaurantActions({
         </form>
       </div>
 
-      {/* Write / Edit Review Toggle */}
-      <button
-        type="button"
-        onClick={() => setShowReviewForm(!showReviewForm)}
-        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3.5 py-2 text-sm font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-      >
-        <Star className="h-4 w-4 text-amber-400" />
-        {userReview ? `Edit Your Review (${userReview.rating}★)` : "Rate & Write a Review"}
-      </button>
-
-      {/* Add to Collection */}
+      {/* Add to Collection (FilterDropdown-style menu + confirmation) */}
       {userLists.length > 0 && (
-        <form action={addToCollection} className="flex gap-2">
-          <input type="hidden" name="restaurant_id" value={restaurantId} />
-          <input type="hidden" name="slug" value={slug} />
-          <select
-            name="list_id"
-            defaultValue=""
-            required
-            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-          >
-            <option value="" disabled>
-              Add to collection...
-            </option>
-            {userLists.map((list) => (
-              <option key={list.id} value={list.id}>
-                {list.title}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-          >
-            <FolderPlus className="h-3.5 w-3.5" /> Add
-          </button>
-        </form>
-      )}
-
-      {/* Inline Review Form */}
-      {showReviewForm && (
-        <form
-          action={async (fd) => {
-            await upsertReview(fd);
-            setShowReviewForm(false);
-          }}
-          className="mt-3 space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800"
-        >
-          <input type="hidden" name="restaurant_id" value={restaurantId} />
-          <input type="hidden" name="slug" value={slug} />
-          <div>
-            <label className="block text-xs font-semibold mb-1">
-              Your Rating: <span className="text-amber-500">{rating.toFixed(1)} ★</span>
-            </label>
-            <input
-              type="range"
-              name="rating"
-              min="0.5"
-              max="5"
-              step="0.5"
-              value={rating}
-              onChange={(e) => setRating(Number(e.target.value))}
-              className="w-full accent-brand-500"
+        <div className="space-y-2 pt-1">
+          <div className="flex items-stretch gap-2">
+            <FilterDropdown
+              value={selectedListId}
+              onChange={(val) => {
+                setSelectedListId(val);
+                if (collectionFeedback) setCollectionFeedback(null);
+              }}
+              options={collectionOptions}
+              placeholder="Add to collection..."
+              searchPlaceholder="Search collections..."
+              icon={<FolderHeart className="h-4 w-4" />}
+              className="min-w-0 flex-1"
             />
-          </div>
-          <input
-            name="title"
-            defaultValue={userReview?.title || ""}
-            placeholder="Headline (optional)"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-          />
-          <textarea
-            name="body"
-            rows={3}
-            defaultValue={userReview?.body || ""}
-            placeholder="Share your honest thoughts on the food, vibe, and service..."
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-          />
-          <textarea
-            name="private_notes"
-            rows={2}
-            defaultValue={userReview?.private_notes || ""}
-            placeholder="Private note (only visible to you)"
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-          />
-          <div className="flex items-center justify-between gap-2">
             <button
-              type="submit"
-              className="rounded-lg bg-brand-500 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-600"
+              type="button"
+              disabled={!selectedListId || addingToList}
+              onClick={handleAddToCollection}
+              className="inline-flex shrink-0 items-center justify-center gap-1 rounded-xl bg-brand-500 px-3 text-xs font-semibold text-white transition-colors hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Save Review
+              {addingToList ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FolderPlus className="h-3.5 w-3.5" />
+              )}
+              <span>Add</span>
             </button>
-            {userReview && (
-              <button
-                type="button"
-                onClick={async () => {
-                  await deleteReview(userReview.id, slug);
-                  setShowReviewForm(false);
-                }}
-                className="inline-flex items-center gap-1 text-xs font-medium text-red-500 hover:underline"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Delete
-              </button>
-            )}
           </div>
-        </form>
+
+          {collectionFeedback && (
+            <div
+              role="status"
+              className={`flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
+                collectionFeedback.type === "success"
+                  ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-900/60"
+                  : "bg-red-50 text-red-700 ring-1 ring-red-200 dark:bg-red-950/50 dark:text-red-300 dark:ring-red-900/60"
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                {collectionFeedback.type === "success" && (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="truncate">{collectionFeedback.message}</span>
+              </span>
+              {collectionFeedback.type === "success" && (
+                <Link
+                  href="/my-places?tab=collections"
+                  className="shrink-0 font-semibold underline hover:opacity-80"
+                >
+                  View
+                </Link>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {/* Log Visit Modal */}

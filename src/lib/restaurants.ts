@@ -231,11 +231,14 @@ export function getRestaurantSearchScore(
   return 0;
 }
 
+export const NEARBY_RADIUS_MILES = 10;
+
 export interface ParsedSearchQuery {
   raw: string;
   foodQuery: string;
   municipalityId: string;
   municipalityName: string;
+  nearMe: boolean;
   price: string;
   sort: string;
   isNatural: boolean;
@@ -256,7 +259,8 @@ const PRICE_LABEL_MAP: Record<string, string> = {
  *   "tacos en aguadilla"
  *   "best seafood in ponce"
  *   "cheap brunch in aguada"
- *   "coffee near me"
+ *   "pizza near me"
+ *   "best places near me"
  */
 export function parseNaturalLanguageQuery(
   rawQuery: string,
@@ -268,6 +272,7 @@ export function parseNaturalLanguageQuery(
     foodQuery: raw,
     municipalityId: "",
     municipalityName: "",
+    nearMe: false,
     price: "",
     sort: "",
     isNatural: false,
@@ -280,22 +285,32 @@ export function parseNaturalLanguageQuery(
   working = ` ${working.replace(/[^a-z0-9$\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
 
   let municipality: Municipality | null = null;
+  let nearMe = false;
+  let wantsBest = false;
   let price = "";
   let sort = "";
   let matchedIntent = false;
 
   // 1. Detect "near me" / "nearby" / "cerca de mi"
   if (/\b(near me|nearby|cerca de mi|around me|closest)\b/.test(working)) {
-    sort = "closest";
+    nearMe = true;
     matchedIntent = true;
     working = working.replace(/\b(near me|nearby|cerca de mi|around me|closest)\b/g, " ");
   }
 
   // 2. Detect sort intent ("best", "top rated", "highest rated", "mejores", "mejor")
   if (/\b(top[- ]?rated|highest[- ]?rated|best|mejores?|mejor)\b/.test(working)) {
-    sort = sort || "google_rating";
+    wantsBest = true;
     matchedIntent = true;
     working = working.replace(/\b(top[- ]?rated|highest[- ]?rated|best|mejores?|mejor)\b/g, " ");
+  }
+
+  // "best places near me" -> filter by radius AND sort by highest rating;
+  // "pizza near me" / "places near me" -> filter by radius AND sort by closest.
+  if (wantsBest) {
+    sort = "google_rating";
+  } else if (nearMe) {
+    sort = "closest";
   }
 
   // 3. Detect price intent ($ symbols or keywords)
@@ -379,7 +394,14 @@ export function parseNaturalLanguageQuery(
 
   const labels: ParsedSearchQuery["labels"] = [];
   if (foodQuery) labels.push({ type: "query", label: foodQuery });
-  if (municipality) labels.push({ type: "town", label: municipality.name });
+  if (municipality) {
+    labels.push({
+      type: "town",
+      label: `${municipality.name} + nearby (${NEARBY_RADIUS_MILES} mi)`,
+    });
+  } else if (nearMe) {
+    labels.push({ type: "town", label: `Near me (${NEARBY_RADIUS_MILES} mi)` });
+  }
   if (price) labels.push({ type: "price", label: PRICE_LABEL_MAP[price] ?? price });
   if (sort === "google_rating") labels.push({ type: "sort", label: "Highest Rated" });
   if (sort === "closest") labels.push({ type: "sort", label: "Closest" });
@@ -389,6 +411,7 @@ export function parseNaturalLanguageQuery(
     foodQuery,
     municipalityId: municipality ? String(municipality.id) : "",
     municipalityName: municipality ? municipality.name : "",
+    nearMe,
     price,
     sort,
     isNatural: matchedIntent,
