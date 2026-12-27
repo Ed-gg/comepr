@@ -4,8 +4,7 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { createClient } from "@/lib/supabase/server";
-import type { Profile } from "@/types/database";
+import { getCurrentProfile } from "@/lib/auth-server";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -19,25 +18,7 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  let profile: Profile | null = null;
-
-  try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (user) {
-      const { data } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .single();
-      profile = data as Profile | null;
-    }
-  } catch {
-    // Allows app to render gracefully if env vars aren't configured yet
-  }
+  const profile = await getCurrentProfile();
 
   return (
     <html lang="en" suppressHydrationWarning>

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { Heart } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
+import { attachTagsToRestaurants } from "@/lib/restaurants-server";
 import type { Restaurant } from "@/types/database";
 
 export default async function FavoritesPage() {
@@ -20,9 +21,12 @@ export default async function FavoritesPage() {
     .eq("user_id", user.id)
     .order("created_at", { ascending: false });
 
-  const restaurants = (data ?? [])
-    .map((row) => row.restaurant)
-    .filter(Boolean) as unknown as Restaurant[];
+  const restaurants = await attachTagsToRestaurants(
+    supabase,
+    (data ?? [])
+      .map((row) => row.restaurant)
+      .filter(Boolean) as unknown as Restaurant[]
+  );
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">

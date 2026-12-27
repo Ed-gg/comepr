@@ -1,47 +1,28 @@
 import { createClient } from "@/lib/supabase/server";
 import { ExploreClient } from "@/components/explore/ExploreClient";
-import type { Restaurant, Municipality } from "@/types/database";
+import {
+  getCachedCatalog,
+  queryCatalog,
+  resolveMunicipalityId,
+} from "@/lib/restaurants-server";
+import { getCurrentUser } from "@/lib/auth-server";
 
-async function fetchAllRestaurants(
-  supabase: Awaited<ReturnType<typeof createClient>>
-): Promise<Restaurant[]> {
-  const all: Restaurant[] = [];
-  const batchSize = 1000;
-  let from = 0;
-
-  while (true) {
-    const { data, error } = await supabase
-      .from("restaurants")
-      .select("*, municipality:municipalities(id, name, slug, region, latitude, longitude)")
-      .eq("is_approved", true)
-      .order("created_at", { ascending: false })
-      .range(from, from + batchSize - 1);
-
-    if (error || !data || data.length === 0) break;
-    all.push(...(data as Restaurant[]));
-    if (data.length < batchSize) break;
-    from += batchSize;
-  }
-
-  return all;
+interface ExplorePageProps {
+  searchParams: Promise<{
+    q?: string;
+    municipality?: string;
+    cuisine?: string;
+    price?: string;
+    sort?: string;
+    page?: string;
+  }>;
 }
 
-export default async function ExplorePage() {
-  const supabase = await createClient();
-
-  const [
-    restaurants,
-    { data: municipalities },
-    {
-      data: { user },
-    },
-  ] = await Promise.all([
-    fetchAllRestaurants(supabase),
-    supabase
-      .from("municipalities")
-      .select("id, name, slug, region, latitude, longitude")
-      .order("name"),
-    supabase.auth.getUser(),
+export default async function ExplorePage({ searchParams }: ExplorePageProps) {
+  const [params, catalog, user] = await Promise.all([
+    searchParams,
+    getCachedCatalog(),
+    getCurrentUser(),
   ]);
 
   let visitedIds: string[] = [];
@@ -49,6 +30,7 @@ export default async function ExplorePage() {
   let wantIds: string[] = [];
 
   if (user) {
+    const supabase = await createClient();
     const [{ data: visits }, { data: favorites }, { data: wants }] = await Promise.all([
       supabase.from("visits").select("restaurant_id").eq("user_id", user.id),
       supabase.from("favorites").select("restaurant_id").eq("user_id", user.id),
@@ -60,22 +42,47 @@ export default async function ExplorePage() {
     wantIds = (wants ?? []).map((w) => w.restaurant_id);
   }
 
-  const cuisines = Array.from(
-    new Set(
-      restaurants
-        .map((r) => r.primary_cuisine)
-        .filter((c): c is string => Boolean(c && c.trim()))
-    )
-  ).sort();
+  const initialQuery = params.q || "";
+  const initialMunicipality = resolveMunicipalityId(catalog, params.municipality);
+  const initialCuisine = params.cuisine || "";
+  const initialPrice = params.price || "";
+  const initialSort =
+    params.sort === "highest_rated" ? "google_rating" : params.sort || "discover";
+  const initialPage = Math.max(1, Number(params.page || 1) || 1);
+
+  const initialResult = queryCatalog(catalog, {
+    q: initialQuery,
+    municipality: initialMunicipality,
+    cuisine: initialCuisine,
+    price: initialPrice,
+    sort: initialSort,
+    page: initialPage,
+    pageSize: 15,
+  });
 
   return (
     <ExploreClient
-      restaurants={restaurants}
-      municipalities={(municipalities ?? []) as Municipality[]}
-      cuisines={cuisines}
+      initialItems={initialResult.items}
+      initialTotal={initialResult.total}
+      initialTotalPages={initialResult.totalPages}
+      initialPage={initialResult.page}
+      totalCatalog={initialResult.totalCatalog}
+      municipalities={catalog.municipalities}
+      municipalityCounts={catalog.municipalityCounts}
+      cuisines={catalog.cuisines}
+      tagCounts={catalog.tagCounts}
       visitedIds={visitedIds}
       favoriteIds={favoriteIds}
       wantIds={wantIds}
+      initialInterpreted={initialResult.interpreted ?? null}
+      initialIslandWideCount={initialResult.islandWideCount ?? 0}
+      initialFilters={{
+        q: initialQuery,
+        municipalityId: initialMunicipality,
+        cuisine: initialCuisine,
+        price: initialPrice,
+        sort: initialSort,
+      }}
     />
   );
 }

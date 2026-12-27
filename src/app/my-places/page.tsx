@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { MyPlacesClient } from "@/components/my-places/MyPlacesClient";
+import { attachTagsToRestaurants } from "@/lib/restaurants-server";
 import type { JournalEntryItem } from "@/components/journal/JournalClient";
 import type { Restaurant } from "@/types/database";
 
@@ -43,9 +44,12 @@ export default async function MyPlacesPage() {
         .order("created_at", { ascending: false }),
     ]);
 
-  const favorites = (favs ?? [])
-    .map((f) => f.restaurant)
-    .filter(Boolean) as unknown as Restaurant[];
+  const favorites = await attachTagsToRestaurants(
+    supabase,
+    (favs ?? [])
+      .map((f) => f.restaurant)
+      .filter(Boolean) as unknown as Restaurant[]
+  );
 
   return (
     <MyPlacesClient

@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Menu,
   X,
-  Compass,
+  Home,
   UtensilsCrossed,
   Map as MapIcon,
   Bookmark,
@@ -53,7 +53,7 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
   }
 
   const navLinks = [
-    { href: "/", label: "Discover", icon: Compass, showOnMobileBar: true },
+    { href: "/", label: "Home", icon: Home, showOnMobileBar: true },
     { href: "/explore", label: "Explore", icon: UtensilsCrossed, showOnMobileBar: true },
     { href: "/map", label: "Map", icon: MapIcon, showOnMobileBar: true },
     { href: "/my-places", label: "My Places", icon: Bookmark, showOnMobileBar: false },
@@ -75,7 +75,7 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
           </span>
         </Link>
 
-        {/* Mobile Quick Navigation (Discover, Explore, Map) */}
+        {/* Mobile Quick Navigation (Home, Explore, Map) */}
         <nav className="flex md:hidden items-center gap-1" aria-label="Mobile navigation">
           {navLinks
             .filter((link) => link.showOnMobileBar)

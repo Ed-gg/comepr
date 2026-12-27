@@ -30,7 +30,7 @@ export async function POST(request: Request) {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": apiKey,
         "X-Goog-FieldMask":
-          "places.id,places.displayName,places.formattedAddress,places.location,places.nationalPhoneNumber,places.websiteUri,places.googleMapsUri,places.rating,places.userRatingCount,places.priceLevel,places.photos",
+          "places.id,places.displayName,places.formattedAddress,places.location,places.nationalPhoneNumber,places.websiteUri,places.googleMapsUri,places.rating,places.userRatingCount,places.priceLevel,places.primaryTypeDisplayName,places.photos",
       },
       body: JSON.stringify({
         textQuery: `${String(query).trim()} Puerto Rico`,
@@ -50,8 +50,13 @@ export async function POST(request: Request) {
     const places = (data.places ?? []).map((p: Record<string, unknown>) => {
       const displayName = p.displayName as { text?: string } | undefined;
       const location = p.location as { latitude?: number; longitude?: number } | undefined;
+      const primaryType = p.primaryTypeDisplayName as { text?: string } | undefined;
       const photos = p.photos as { name?: string }[] | undefined;
-      const firstPhotoName = photos?.[0]?.name;
+      const photoUrls = (photos ?? [])
+        .slice(0, 6)
+        .map((ph) => ph.name)
+        .filter((name): name is string => Boolean(name))
+        .map((name) => `/api/places/photo?name=${encodeURIComponent(name)}`);
 
       return {
         google_place_id: p.id ?? null,
@@ -66,9 +71,9 @@ export async function POST(request: Request) {
         google_review_count:
           typeof p.userRatingCount === "number" ? p.userRatingCount : null,
         price_range: PRICE_MAP[String(p.priceLevel ?? "")] ?? 2,
-        main_photo_url: firstPhotoName
-          ? `/api/places/photo?name=${encodeURIComponent(firstPhotoName)}`
-          : "",
+        primary_cuisine: primaryType?.text ?? "",
+        main_photo_url: photoUrls[0] ?? "",
+        photo_urls: photoUrls,
       };
     });
 

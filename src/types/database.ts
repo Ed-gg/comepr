@@ -69,4 +69,5 @@ export interface Restaurant {
   created_by: string | null;
   created_at: string;
   municipality?: Municipality;
+  tags?: string[];
 }

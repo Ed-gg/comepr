@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   Search,
   Shuffle,
@@ -13,101 +13,390 @@ import {
   List,
   Map as MapIcon,
   X,
+  UtensilsCrossed,
+  DollarSign,
+  ArrowUpDown,
+  Loader2,
+  Sparkles,
+  Star,
 } from "lucide-react";
 import type { Restaurant, Municipality } from "@/types/database";
-import { compareByComeprRating, compareByGoogleRating } from "@/lib/restaurants";
+import type { ParsedSearchQuery } from "@/lib/restaurants";
 import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
+import { FilterDropdown, type FilterDropdownOption } from "@/components/ui/FilterDropdown";
 
 interface ExploreClientProps {
-  restaurants: Restaurant[];
+  initialItems: Restaurant[];
+  initialTotal: number;
+  initialTotalPages: number;
+  initialPage: number;
+  totalCatalog: number;
   municipalities: Municipality[];
+  municipalityCounts: Record<number, number>;
   cuisines: string[];
+  tagCounts: Record<string, number>;
   visitedIds: string[];
   favoriteIds: string[];
   wantIds: string[];
+  initialInterpreted?: ParsedSearchQuery | null;
+  initialIslandWideCount?: number;
+  initialFilters: {
+    q: string;
+    municipalityId: string;
+    cuisine: string;
+    price: string;
+    sort: string;
+  };
 }
 
-const PAGE_SIZE = 15;
-const NEARBY_RADIUS_MILES = 15;
+const CUISINE_GROUP_SET = new Set([
+  "Puerto Rican",
+  "Caribbean",
+  "Latin American",
+  "Mexican",
+  "Tacos",
+  "Japanese",
+  "Ramen",
+  "Sushi",
+  "Chinese",
+  "Korean",
+  "Asian",
+  "Italian",
+  "Pizza",
+  "American",
+  "Burgers",
+  "BBQ",
+  "Seafood",
+  "Steaks",
+  "Spanish",
+  "Tapas",
+  "Cuban",
+  "Dominican",
+  "Colombian",
+  "Venezuelan",
+  "Peruvian",
+  "Argentinian",
+  "Mediterranean",
+  "French",
+  "Greek",
+  "German",
+  "Fusion",
+]);
 
-function getDistanceMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 3958.8;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
+const FOOD_DRINK_GROUP_SET = new Set([
+  "Bakery",
+  "Coffee",
+  "Cafe",
+  "Brunch",
+  "Breakfast",
+  "Lunch",
+  "Dinner",
+  "Desserts",
+  "Ice Cream",
+  "Pastries",
+  "Chicken",
+  "Wings",
+  "Sandwiches",
+  "Soup",
+  "Deli",
+  "Fast Food",
+  "Food Truck",
+  "Street Food",
+  "Chinchorro",
+  "Bar & Grill",
+  "Bar",
+  "Cocktails",
+  "Sports Bar",
+  "Brewery",
+  "Wine Bar",
+  "Gastropub",
+  "Bistro",
+  "Cafeteria",
+  "Kiosk",
+  "Buffet",
+]);
 
-function shuffleArray<T>(items: T[]): T[] {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
+const QUICK_PICK_TAGS = [
+  "Puerto Rican",
+  "Tacos",
+  "Ramen",
+  "Pizza",
+  "Seafood",
+  "Brunch",
+  "Coffee",
+  "Bakery",
+];
+
+const QUICK_PICK_TOWNS = ["San Juan", "Aguada", "Aguadilla", "Rincón", "Mayagüez", "Ponce"];
+
+const SEARCH_EXAMPLES = [
+  "pizza in san juan",
+  "tacos en dorado",
+  "best seafood in ponce",
+  "cheap brunch in aguada",
+  "coffee in rincon",
+];
+
+function getTagGroup(tag: string): string {
+  if (CUISINE_GROUP_SET.has(tag)) return "Cuisines";
+  if (FOOD_DRINK_GROUP_SET.has(tag)) return "Food & Drink";
+  return "Vibes & Features";
 }
 
 export function ExploreClient({
-  restaurants,
+  initialItems,
+  initialTotal,
+  initialTotalPages,
+  initialPage,
+  totalCatalog,
   municipalities,
+  municipalityCounts,
   cuisines,
+  tagCounts,
   visitedIds,
   favoriteIds,
   wantIds,
+  initialInterpreted = null,
+  initialIslandWideCount = 0,
+  initialFilters,
 }: ExploreClientProps) {
   const router = useRouter();
-  const searchParams = useSearchParams();
 
-  const [orderedRestaurants, setOrderedRestaurants] = useState<Restaurant[]>(restaurants);
+  const [items, setItems] = useState<Restaurant[]>(initialItems);
+  const [total, setTotal] = useState(initialTotal);
+  const [totalPages, setTotalPages] = useState(initialTotalPages);
+  const [page, setPage] = useState(initialPage);
+  const [interpreted, setInterpreted] = useState<ParsedSearchQuery | null>(initialInterpreted);
+  const [islandWideCount, setIslandWideCount] = useState(initialIslandWideCount);
+  const [loading, setLoading] = useState(false);
+
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [nearbyOnly, setNearbyOnly] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const [query, setQuery] = useState("");
-  const [municipalityId, setMunicipalityId] = useState(
-    searchParams.get("municipality") || ""
-  );
-  const [cuisine, setCuisine] = useState("");
-  const [price, setPrice] = useState("");
-  const [sort, setSort] = useState("discover");
+  const [query, setQuery] = useState(initialFilters.q);
+  const [debouncedQuery, setDebouncedQuery] = useState(initialFilters.q);
+  const [municipalityId, setMunicipalityId] = useState(initialFilters.municipalityId);
+  const [cuisine, setCuisine] = useState(initialFilters.cuisine);
+  const [price, setPrice] = useState(initialFilters.price);
+  const [sort, setSort] = useState(initialFilters.sort);
+  const [seed, setSeed] = useState(0);
   const [statusFilter, setStatusFilter] = useState<
     "all" | "visited" | "unvisited" | "favorites" | "want"
   >("all");
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [compareIds, setCompareIds] = useState<string[]>([]);
-  const [page, setPage] = useState(1);
 
-  // Sync if props change
-  useEffect(() => {
-    setOrderedRestaurants(restaurants);
-  }, [restaurants]);
+  const didMountRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
 
-  // Automatically recommend nearby places if location is available
+  // Sync SSR props if navigated to /explore with new URL params
   useEffect(() => {
+    setItems(initialItems);
+    setTotal(initialTotal);
+    setTotalPages(initialTotalPages);
+    setPage(initialPage);
+    setInterpreted(initialInterpreted);
+    setIslandWideCount(initialIslandWideCount);
+    setQuery(initialFilters.q);
+    setDebouncedQuery(initialFilters.q);
+    setMunicipalityId(initialFilters.municipalityId);
+    setCuisine(initialFilters.cuisine);
+    setPrice(initialFilters.price);
+    setSort(initialFilters.sort);
+  }, [
+    initialItems,
+    initialTotal,
+    initialTotalPages,
+    initialPage,
+    initialInterpreted,
+    initialIslandWideCount,
+    initialFilters.q,
+    initialFilters.municipalityId,
+    initialFilters.cuisine,
+    initialFilters.price,
+    initialFilters.sort,
+  ]);
+
+  // Debounce search typing slightly so requests stay snappy
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedQuery((prev) => {
+        if (prev !== query) setPage(1);
+        return query;
+      });
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
+  // Automatically recommend nearby places if location is available and no filter params were passed
+  useEffect(() => {
+    const hasFilterParams = Boolean(
+      initialFilters.q ||
+        initialFilters.municipalityId ||
+        initialFilters.cuisine ||
+        initialFilters.price ||
+        (initialFilters.sort && initialFilters.sort !== "discover")
+    );
     if (typeof navigator !== "undefined" && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-          if (!searchParams.get("municipality")) {
+          if (!hasFilterParams) {
             setNearbyOnly(true);
           }
         },
         () => {
-          // Location declined or unavailable; silently show all of PR
+          // Location declined or unavailable; keep showing all of PR
         },
         { timeout: 6000 }
       );
     }
-  }, [searchParams]);
+    // Run once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Build API query string helper
+  function buildApiParams(overrides?: { page?: number; random?: boolean }) {
+    const sp = new URLSearchParams();
+    if (debouncedQuery.trim()) sp.set("q", debouncedQuery.trim());
+    if (municipalityId) sp.set("municipality", municipalityId);
+    if (cuisine) sp.set("cuisine", cuisine);
+    if (price) sp.set("price", price);
+    if (sort && sort !== "discover") sp.set("sort", sort);
+    if (statusFilter !== "all") sp.set("status", statusFilter);
+    if (seed > 0) sp.set("seed", String(seed));
+    if (nearbyOnly && userCoords && !debouncedQuery.trim() && !municipalityId && !cuisine) {
+      sp.set("nearby", "1");
+    }
+    if (userCoords) {
+      sp.set("lat", String(userCoords.lat));
+      sp.set("lng", String(userCoords.lng));
+    }
+    if (overrides?.random) {
+      sp.set("random", "1");
+    } else {
+      sp.set("page", String(overrides?.page ?? page));
+    }
+    return sp;
+  }
+
+  // Fetch filtered/paginated results from /api/restaurants whenever controls change
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const sp = buildApiParams();
+    setLoading(true);
+
+    fetch(`/api/restaurants?${sp.toString()}`, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error("Failed to load restaurants");
+        return res.json();
+      })
+      .then((data) => {
+        setItems(data.items ?? []);
+        setTotal(data.total ?? 0);
+        setTotalPages(data.totalPages ?? 1);
+        setPage(data.page ?? 1);
+        setInterpreted(data.interpreted ?? null);
+        setIslandWideCount(data.islandWideCount ?? 0);
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          console.error(err);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    debouncedQuery,
+    municipalityId,
+    cuisine,
+    price,
+    sort,
+    statusFilter,
+    page,
+    seed,
+    nearbyOnly,
+    userCoords,
+  ]);
 
   const visitedSet = useMemo(() => new Set(visitedIds), [visitedIds]);
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const wantSet = useMemo(() => new Set(wantIds), [wantIds]);
+
+  const municipalityOptions = useMemo<FilterDropdownOption[]>(
+    () =>
+      municipalities.map((m) => ({
+        value: String(m.id),
+        label: m.name,
+        sublabel: m.region,
+        count: municipalityCounts[m.id] ?? 0,
+      })),
+    [municipalities, municipalityCounts]
+  );
+
+  const quickPickMunicipalityIds = useMemo(
+    () =>
+      municipalities
+        .filter((m) => QUICK_PICK_TOWNS.includes(m.name))
+        .map((m) => String(m.id)),
+    [municipalities]
+  );
+
+  const cuisineOptions = useMemo<FilterDropdownOption[]>(() => {
+    const groupOrder = new Map([
+      ["Cuisines", 0],
+      ["Food & Drink", 1],
+      ["Vibes & Features", 2],
+    ]);
+    return cuisines
+      .map((tag) => ({
+        value: tag,
+        label: tag,
+        group: getTagGroup(tag),
+        count: tagCounts[tag] ?? 0,
+      }))
+      .filter((opt) => opt.count > 0)
+      .sort((a, b) => {
+        const gDiff = (groupOrder.get(a.group) ?? 9) - (groupOrder.get(b.group) ?? 9);
+        if (gDiff !== 0) return gDiff;
+        return a.label.localeCompare(b.label);
+      });
+  }, [cuisines, tagCounts]);
+
+  const priceOptions = useMemo<FilterDropdownOption[]>(
+    () => [
+      { value: "1", label: "$ — Budget" },
+      { value: "2", label: "$$ — Moderate" },
+      { value: "3", label: "$$$ — Upscale" },
+      { value: "4", label: "$$$$ — Fine Dining" },
+    ],
+    []
+  );
+
+  const sortOptions = useMemo<FilterDropdownOption[]>(() => {
+    const opts: FilterDropdownOption[] = [{ value: "discover", label: "Recommended" }];
+    if (userCoords) opts.push({ value: "closest", label: "Closest to Me" });
+    opts.push(
+      { value: "google_rating", label: "Highest Rated" },
+      { value: "comepr_rating", label: "Highest ComePR Rating" },
+      { value: "name", label: "Name (A–Z)" }
+    );
+    return opts;
+  }, [userCoords]);
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
@@ -119,98 +408,24 @@ export function ExploreClient({
     return count;
   }, [municipalityId, cuisine, price, statusFilter, sort]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-
-    const list = orderedRestaurants.filter((r) => {
-      if (municipalityId && String(r.municipality_id) !== municipalityId) return false;
-      if (cuisine && r.primary_cuisine !== cuisine) return false;
-      if (price && String(r.price_range) !== price) return false;
-
-      if (statusFilter === "visited" && !visitedSet.has(r.id)) return false;
-      if (statusFilter === "unvisited" && visitedSet.has(r.id)) return false;
-      if (statusFilter === "favorites" && !favoriteSet.has(r.id)) return false;
-      if (statusFilter === "want" && !wantSet.has(r.id)) return false;
-
-      if (nearbyOnly && userCoords && !q && !municipalityId) {
-        if (typeof r.latitude !== "number" || typeof r.longitude !== "number") return false;
-        const dist = getDistanceMiles(userCoords.lat, userCoords.lng, r.latitude, r.longitude);
-        if (dist > NEARBY_RADIUS_MILES) return false;
-      }
-
-      if (q) {
-        const hay = [
-          r.name,
-          r.primary_cuisine,
-          r.municipality?.name,
-          r.description,
-          r.address,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-
-      return true;
-    });
-
-    if (sort === "closest" && userCoords) {
-      return [...list].sort((a, b) => {
-        const dA =
-          typeof a.latitude === "number" && typeof a.longitude === "number"
-            ? getDistanceMiles(userCoords.lat, userCoords.lng, a.latitude, a.longitude)
-            : 9999;
-        const dB =
-          typeof b.latitude === "number" && typeof b.longitude === "number"
-            ? getDistanceMiles(userCoords.lat, userCoords.lng, b.latitude, b.longitude)
-            : 9999;
-        return dA - dB;
-      });
-    }
-    if (sort === "google_rating") {
-      return [...list].sort(compareByGoogleRating);
-    }
-    if (sort === "comepr_rating") {
-      return [...list].sort(compareByComeprRating);
-    }
-    if (sort === "name") {
-      return [...list].sort((a, b) => a.name.localeCompare(b.name));
-    }
-    return list;
-  }, [
-    orderedRestaurants,
-    query,
-    municipalityId,
-    cuisine,
-    price,
-    sort,
-    statusFilter,
-    nearbyOnly,
-    userCoords,
-    visitedSet,
-    favoriteSet,
-    wantSet,
-  ]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [query, municipalityId, cuisine, price, sort, statusFilter, nearbyOnly]);
-
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const paginated = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-
   function handleShowNewPlaces() {
     setSort("discover");
-    setOrderedRestaurants((prev) => shuffleArray(prev));
+    setSeed((prev) => (prev > 0 ? prev + 1 : Math.floor(Math.random() * 100000) + 1));
     setPage(1);
   }
 
-  function handleSurpriseMe() {
-    const pool = filtered.length > 0 ? filtered : orderedRestaurants;
-    if (pool.length === 0) return;
-    const pick = pool[Math.floor(Math.random() * pool.length)];
-    router.push(`/restaurants/${pick.slug}`);
+  async function handleSurpriseMe() {
+    const sp = buildApiParams({ random: true });
+    try {
+      const res = await fetch(`/api/restaurants?${sp.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.randomSlug) {
+        router.push(`/restaurants/${data.randomSlug}`);
+      }
+    } catch (err) {
+      console.error(err);
+    }
   }
 
   function handleRandomTown() {
@@ -218,30 +433,23 @@ export function ExploreClient({
     const pick = municipalities[Math.floor(Math.random() * municipalities.length)];
     setNearbyOnly(false);
     setMunicipalityId(String(pick.id));
+    setPage(1);
   }
 
   function clearFilters() {
     setQuery("");
+    setDebouncedQuery("");
     setMunicipalityId("");
     setCuisine("");
     setPrice("");
     setSort("discover");
+    setSeed(0);
     setStatusFilter("all");
     setNearbyOnly(false);
+    setPage(1);
   }
 
-  function toggleCompare(id: string) {
-    setCompareIds((prev) =>
-      prev.includes(id)
-        ? prev.filter((x) => x !== id)
-        : prev.length >= 3
-        ? prev
-        : [...prev, id]
-    );
-  }
-
-  const compareRestaurants = restaurants.filter((r) => compareIds.includes(r.id));
-  const isShowingNearby = nearbyOnly && userCoords && !query && !municipalityId;
+  const isShowingNearby = nearbyOnly && userCoords && !query && !municipalityId && !cuisine;
 
   return (
     <div
@@ -253,13 +461,16 @@ export function ExploreClient({
         <div>
           <h1 className="text-3xl font-extrabold">Explore Restaurants</h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Showing <strong className="text-slate-900 dark:text-white">{filtered.length}</strong>{" "}
+            Showing <strong className="text-slate-900 dark:text-white">{total}</strong>{" "}
             {isShowingNearby ? (
               <>
                 recommended nearby places{" "}
                 <button
                   type="button"
-                  onClick={() => setNearbyOnly(false)}
+                  onClick={() => {
+                    setNearbyOnly(false);
+                    setPage(1);
+                  }}
                   className="ml-1 font-semibold text-brand-500 hover:underline"
                 >
                   Show all PR
@@ -267,11 +478,14 @@ export function ExploreClient({
               </>
             ) : (
               <>
-                of {restaurants.length} places across Puerto Rico
-                {userCoords && !query && !municipalityId && (
+                of {totalCatalog} places across Puerto Rico
+                {userCoords && !query && !municipalityId && !cuisine && (
                   <button
                     type="button"
-                    onClick={() => setNearbyOnly(true)}
+                    onClick={() => {
+                      setNearbyOnly(true);
+                      setPage(1);
+                    }}
                     className="ml-2 font-semibold text-brand-500 hover:underline"
                   >
                     Show nearby
@@ -353,9 +567,25 @@ export function ExploreClient({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, dish, town..."
-              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-950"
+              placeholder='Try "pizza in san juan", "best seafood in ponce", or "tacos"...'
+              className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-9 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
+            {loading ? (
+              <Loader2 className="absolute right-3 top-2.5 h-4 w-4 animate-spin text-brand-500" />
+            ) : query ? (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setQuery("");
+                  setDebouncedQuery("");
+                  setPage(1);
+                }}
+                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            ) : null}
           </div>
 
           <button
@@ -377,61 +607,103 @@ export function ExploreClient({
           </button>
         </div>
 
-        {/* Collapsible Filter Controls (hidden on mobile until tapped, always visible on desktop) */}
+        {/* Smart parsed pills OR quick natural-language examples */}
+        {interpreted?.isNatural && interpreted.labels.length > 0 ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="inline-flex items-center gap-1 font-medium text-slate-400">
+              <Sparkles className="h-3.5 w-3.5 text-brand-500" /> Searching:
+            </span>
+            {interpreted.labels.map((item, idx) => (
+              <span
+                key={`${item.type}-${idx}`}
+                className="inline-flex items-center gap-1 rounded-full bg-brand-500/10 px-2.5 py-0.5 font-semibold text-brand-600 dark:text-brand-400"
+              >
+                {item.type === "town" && <MapPin className="h-3 w-3" />}
+                {item.type === "sort" && <Star className="h-3 w-3" />}
+                {item.type === "price" && <DollarSign className="h-3 w-3" />}
+                {item.type === "query" && <UtensilsCrossed className="h-3 w-3" />}
+                {item.label}
+              </span>
+            ))}
+          </div>
+        ) : !query ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-slate-400">Try:</span>
+            {SEARCH_EXAMPLES.map((example) => (
+              <button
+                key={example}
+                type="button"
+                onClick={() => {
+                  setQuery(example);
+                  setDebouncedQuery(example);
+                  setNearbyOnly(false);
+                  setPage(1);
+                }}
+                className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium text-slate-600 transition-colors hover:bg-brand-500/15 hover:text-brand-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-brand-400"
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Collapsible Filter Controls */}
         <div className={`${filtersOpen ? "block" : "hidden"} lg:block mt-3 space-y-3`}>
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            <select
+            <FilterDropdown
               value={municipalityId}
-              onChange={(e) => {
-                setMunicipalityId(e.target.value);
-                if (e.target.value) setNearbyOnly(false);
+              onChange={(val) => {
+                setMunicipalityId(val);
+                if (val) setNearbyOnly(false);
+                setPage(1);
               }}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">All Municipalities (78)</option>
-              {municipalities.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+              options={municipalityOptions}
+              placeholder="All Towns (78)"
+              allLabel="All Towns (78)"
+              searchPlaceholder="Search town or region..."
+              quickPicks={quickPickMunicipalityIds}
+              icon={<MapPin className="h-4 w-4" />}
+            />
 
-            <select
+            <FilterDropdown
               value={cuisine}
-              onChange={(e) => setCuisine(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">All Cuisines</option>
-              {cuisines.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => {
+                setCuisine(val);
+                setPage(1);
+              }}
+              options={cuisineOptions}
+              placeholder="Cuisine & Tags"
+              allLabel="All Cuisines & Tags"
+              searchPlaceholder="Search tacos, ramen, brunch..."
+              quickPicks={QUICK_PICK_TAGS}
+              icon={<UtensilsCrossed className="h-4 w-4" />}
+            />
 
-            <select
+            <FilterDropdown
               value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">Any Price</option>
-              <option value="1">$ — Budget</option>
-              <option value="2">$$ — Moderate</option>
-              <option value="3">$$$ — Upscale</option>
-              <option value="4">$$$$ — Fine Dining</option>
-            </select>
+              onChange={(val) => {
+                setPrice(val);
+                setPage(1);
+              }}
+              options={priceOptions}
+              placeholder="Any Price"
+              allLabel="Any Price"
+              searchable={false}
+              icon={<DollarSign className="h-4 w-4" />}
+            />
 
-            <select
+            <FilterDropdown
               value={sort}
-              onChange={(e) => setSort(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="discover">Recommended</option>
-              {userCoords && <option value="closest">Closest to Me</option>}
-              <option value="google_rating">Highest Google Rating</option>
-              <option value="comepr_rating">Highest ComePR Rating</option>
-              <option value="name">Name (A–Z)</option>
-            </select>
+              onChange={(val) => {
+                setSort(val || "discover");
+                setPage(1);
+              }}
+              options={sortOptions}
+              placeholder="Recommended"
+              searchable={false}
+              align="right"
+              icon={<ArrowUpDown className="h-4 w-4" />}
+            />
           </div>
 
           {/* Status Pills + Clear */}
@@ -449,7 +721,10 @@ export function ExploreClient({
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setStatusFilter(key)}
+                  onClick={() => {
+                    setStatusFilter(key);
+                    setPage(1);
+                  }}
                   className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
                     statusFilter === key
                       ? "bg-slate-900 text-white dark:bg-white dark:text-slate-900"
@@ -481,54 +756,58 @@ export function ExploreClient({
         </div>
       </div>
 
-      {/* Compare Bar */}
-      {compareRestaurants.length > 0 && (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-500/40 bg-brand-500/10 px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-bold text-brand-500">
-              Comparing ({compareRestaurants.length}/3):
-            </span>
-            {compareRestaurants.map((r) => (
-              <span
-                key={r.id}
-                className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-medium text-slate-800 dark:bg-slate-900 dark:text-slate-200"
-              >
-                {r.name}
+      {/* Results */}
+      {items.length === 0 ? (
+        <div className="mt-10 rounded-2xl border border-dashed border-slate-300 p-12 text-center dark:border-slate-700">
+          {interpreted?.municipalityName && islandWideCount > 0 ? (
+            <>
+              <p className="font-semibold">
+                No {interpreted.foodQuery || "matching"} spots found in{" "}
+                {interpreted.municipalityName} yet.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => toggleCompare(r.id)}
-                  className="text-slate-400 hover:text-red-500"
+                  onClick={() => {
+                    const nextQ = interpreted.foodQuery || "";
+                    setQuery(nextQ);
+                    setDebouncedQuery(nextQ);
+                    setMunicipalityId("");
+                    setPage(1);
+                  }}
+                  className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600"
                 >
-                  <X className="h-3 w-3" />
+                  View {islandWideCount} across Puerto Rico
                 </button>
-              </span>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setCompareIds([])}
-            className="font-semibold text-slate-500 hover:underline"
-          >
-            Clear
-          </button>
-        </div>
-      )}
-
-      {/* Results */}
-      {paginated.length === 0 ? (
-        <div className="mt-10 rounded-2xl border border-dashed border-slate-300 p-12 text-center dark:border-slate-700">
-          <p className="font-semibold">No restaurants match your filters.</p>
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="mt-3 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white"
-          >
-            Reset Filters
-          </button>
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  Reset Filters
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold">No restaurants match your filters.</p>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="mt-3 rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white"
+              >
+                Reset Filters
+              </button>
+            </>
+          )}
         </div>
       ) : view === "grid" ? (
-        <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {paginated.map((restaurant) => (
+        <div
+          className={`mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 transition-opacity duration-150 ${
+            loading ? "opacity-60" : "opacity-100"
+          }`}
+        >
+          {items.map((restaurant) => (
             <RestaurantCard
               key={restaurant.id}
               restaurant={restaurant}
@@ -536,14 +815,16 @@ export function ExploreClient({
               isVisited={visitedSet.has(restaurant.id)}
               isFavorite={favoriteSet.has(restaurant.id)}
               isWantToVisit={wantSet.has(restaurant.id)}
-              compareSelected={compareIds.includes(restaurant.id)}
-              onToggleCompare={toggleCompare}
             />
           ))}
         </div>
       ) : (
-        <div className="mt-6 space-y-4">
-          {paginated.map((restaurant) => (
+        <div
+          className={`mt-6 space-y-4 transition-opacity duration-150 ${
+            loading ? "opacity-60" : "opacity-100"
+          }`}
+        >
+          {items.map((restaurant) => (
             <RestaurantCard
               key={restaurant.id}
               restaurant={restaurant}
@@ -551,8 +832,6 @@ export function ExploreClient({
               isVisited={visitedSet.has(restaurant.id)}
               isFavorite={favoriteSet.has(restaurant.id)}
               isWantToVisit={wantSet.has(restaurant.id)}
-              compareSelected={compareIds.includes(restaurant.id)}
-              onToggleCompare={toggleCompare}
             />
           ))}
         </div>
@@ -563,7 +842,7 @@ export function ExploreClient({
         <div className="mt-8 flex items-center justify-center gap-3">
           <button
             type="button"
-            disabled={page <= 1}
+            disabled={page <= 1 || loading}
             onClick={() => {
               setPage((p) => Math.max(1, p - 1));
               window.scrollTo({ top: 0, behavior: "smooth" });
@@ -580,7 +859,7 @@ export function ExploreClient({
 
           <button
             type="button"
-            disabled={page >= totalPages}
+            disabled={page >= totalPages || loading}
             onClick={() => {
               setPage((p) => Math.min(totalPages, p + 1));
               window.scrollTo({ top: 0, behavior: "smooth" });

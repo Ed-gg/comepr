@@ -3,33 +3,19 @@ import { Search, MapPin, Sparkles, UtensilsCrossed, Compass, ArrowRight } from "
 import { createClient } from "@/lib/supabase/server";
 import { RestaurantCard } from "@/components/restaurants/RestaurantCard";
 import { compareByComeprRating } from "@/lib/restaurants";
-import type { Restaurant, Municipality } from "@/types/database";
+import { getCachedCatalog } from "@/lib/restaurants-server";
+import { getCurrentUser } from "@/lib/auth-server";
+import type { Restaurant } from "@/types/database";
 
 export default async function HomePage() {
-  const supabase = await createClient();
-
-  const [
-    { data: restaurants },
-    { data: municipalities },
-    {
-      data: { user },
-    },
-  ] = await Promise.all([
-    supabase
-      .from("restaurants")
-      .select("*, municipality:municipalities(id, name, slug, region, latitude, longitude)")
-      .eq("is_approved", true)
-      .order("created_at", { ascending: false })
-      .limit(24),
-    supabase.from("municipalities").select("id, name, slug, region").order("name"),
-    supabase.auth.getUser(),
-  ]);
+  const [catalog, user] = await Promise.all([getCachedCatalog(), getCurrentUser()]);
 
   let visitedIds = new Set<string>();
   let favoriteIds = new Set<string>();
   let wantIds = new Set<string>();
 
   if (user) {
+    const supabase = await createClient();
     const [{ data: visits }, { data: favs }, { data: wants }] = await Promise.all([
       supabase.from("visits").select("restaurant_id").eq("user_id", user.id),
       supabase.from("favorites").select("restaurant_id").eq("user_id", user.id),
@@ -40,7 +26,26 @@ export default async function HomePage() {
     wantIds = new Set(wants?.map((w) => w.restaurant_id) ?? []);
   }
 
-  const allRestaurants = (restaurants ?? []) as Restaurant[];
+  const municipalityById = new Map(catalog.municipalities.map((m) => [m.id, m]));
+  const allRestaurants = catalog.restaurants.slice(0, 24).map((r) => ({
+    ...r,
+    address: "",
+    description: null,
+    phone: null,
+    website: null,
+    menu_url: null,
+    reservation_url: null,
+    google_maps_url: null,
+    google_place_id: null,
+    opening_hours: null,
+    delivery_options: [],
+    status: "open" as const,
+    is_approved: true,
+    created_by: null,
+    created_at: "",
+    municipality: municipalityById.get(r.municipality_id),
+  })) as Restaurant[];
+  const municipalities = catalog.municipalities;
   const recent = allRestaurants.slice(0, 4);
   const localSpotlight = allRestaurants.filter((r) => r.is_local_business).slice(0, 4);
   const topRated = [...allRestaurants]
@@ -59,7 +64,7 @@ export default async function HomePage() {
   ];
 
   const FEATURED_TOWNS = ["San Juan", "Aguadilla", "Aguada", "Rincón", "Mayagüez", "Ponce", "Fajardo", "Luquillo"];
-  const featuredMunicipalities = ((municipalities ?? []) as Municipality[]).filter((m) =>
+  const featuredMunicipalities = municipalities.filter((m) =>
     FEATURED_TOWNS.includes(m.name)
   );
 
@@ -92,7 +97,7 @@ export default async function HomePage() {
                 <input
                   type="text"
                   name="q"
-                  placeholder="Search mofongo, ramen, bakeries, or restaurant name..."
+                  placeholder='Try "pizza in san juan", "tacos en aguadilla", or "ramen"...'
                   className="w-full bg-transparent py-2.5 text-sm focus:outline-none dark:text-white"
                 />
               </div>
@@ -103,6 +108,24 @@ export default async function HomePage() {
                 Search
               </button>
             </form>
+
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span>Try:</span>
+              {[
+                "pizza in san juan",
+                "tacos en dorado",
+                "best seafood in ponce",
+                "cheap brunch in aguada",
+              ].map((example) => (
+                <Link
+                  key={example}
+                  href={`/explore?q=${encodeURIComponent(example)}`}
+                  className="rounded-full bg-white/80 px-2.5 py-1 font-medium text-slate-600 ring-1 ring-slate-200 transition-colors hover:bg-brand-500/10 hover:text-brand-600 hover:ring-brand-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700 dark:hover:text-brand-400"
+                >
+                  {example}
+                </Link>
+              ))}
+            </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-sm">
               <Link

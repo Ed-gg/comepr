@@ -13,12 +13,12 @@ export function Footer() {
             </p>
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Discover</h3>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Explore</h3>
             <ul className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-400">
+              <li><Link href="/" className="hover:text-brand-500">Home</Link></li>
               <li><Link href="/explore" className="hover:text-brand-500">Explore Restaurants</Link></li>
               <li><Link href="/map" className="hover:text-brand-500">Interactive PR Map</Link></li>
               <li><Link href="/tracker" className="hover:text-brand-500">78-Municipality Tracker</Link></li>
-              <li><Link href="/compare" className="hover:text-brand-500">Compare Restaurants</Link></li>
             </ul>
           </div>
           <div>

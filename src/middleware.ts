@@ -14,6 +14,29 @@ const PROTECTED_ROUTES = [
 ];
 
 export async function middleware(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  if (
+    pathname === "/" &&
+    (request.nextUrl.searchParams.has("code") ||
+      (request.nextUrl.searchParams.has("error") &&
+        request.nextUrl.searchParams.has("error_code")))
+  ) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = "/auth/callback";
+    return NextResponse.redirect(callbackUrl);
+  }
+
+  const isProtected = PROTECTED_ROUTES.some((route) => pathname.startsWith(route));
+  const hasAuthCookie = request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith("sb-") && c.name.includes("auth-token"));
+
+  // Skip remote auth verification for anonymous visitors browsing public routes
+  if (!isProtected && !hasAuthCookie) {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
@@ -39,21 +62,6 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const pathname = request.nextUrl.pathname;
-
-  if (
-    pathname === "/" &&
-    (request.nextUrl.searchParams.has("code") ||
-      (request.nextUrl.searchParams.has("error") &&
-        request.nextUrl.searchParams.has("error_code")))
-  ) {
-    const callbackUrl = request.nextUrl.clone();
-    callbackUrl.pathname = "/auth/callback";
-    return NextResponse.redirect(callbackUrl);
-  }
-
-  const isProtected = PROTECTED_ROUTES.some((route) => pathname.startsWith(route));
-
   if (!user && isProtected) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
@@ -66,6 +74,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

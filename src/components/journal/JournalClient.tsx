@@ -12,8 +12,10 @@ import {
   MapPin,
   DollarSign,
   Users,
+  Star,
 } from "lucide-react";
 import { StarRating } from "@/components/restaurants/StarRating";
+import { FilterDropdown } from "@/components/ui/FilterDropdown";
 import { toggleJournalPrivacy, deleteJournalEntry } from "@/app/actions/journal";
 
 export interface JournalEntryItem {
@@ -121,16 +123,21 @@ export function JournalClient({ entries }: { entries: JournalEntryItem[] }) {
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-900"
           />
         </div>
-        <select
-          value={minRating}
-          onChange={(e) => setMinRating(e.target.value)}
-          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
-        >
-          <option value="all">All Ratings</option>
-          <option value="4.5">4.5★ &amp; up</option>
-          <option value="4">4.0★ &amp; up</option>
-          <option value="3">3.0★ &amp; up</option>
-        </select>
+        <FilterDropdown
+          value={minRating === "all" ? "" : minRating}
+          onChange={(val) => setMinRating(val || "all")}
+          options={[
+            { value: "4.5", label: "4.5★ & up" },
+            { value: "4", label: "4.0★ & up" },
+            { value: "3", label: "3.0★ & up" },
+          ]}
+          placeholder="All Ratings"
+          allLabel="All Ratings"
+          searchable={false}
+          align="right"
+          icon={<Star className="h-4 w-4" />}
+          className="sm:w-48"
+        />
       </div>
 
       {/* Empty State */}

@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Search, MapPin, Sparkles, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Search, MapPin, Sparkles, Loader2, CheckCircle2, AlertCircle, DollarSign } from "lucide-react";
 import { addRestaurant } from "@/app/actions/restaurants";
+import { FilterDropdown } from "@/components/ui/FilterDropdown";
 import type { Municipality } from "@/types/database";
 
 interface PlaceResult {
@@ -17,7 +18,9 @@ interface PlaceResult {
   google_rating: number | null;
   google_review_count: number | null;
   price_range: number;
+  primary_cuisine?: string;
   main_photo_url: string;
+  photo_urls?: string[];
 }
 
 export function AddRestaurantClient({
@@ -47,6 +50,7 @@ export function AddRestaurantClient({
   const [googleMapsUrl, setGoogleMapsUrl] = useState("");
   const [googlePlaceId, setGooglePlaceId] = useState("");
   const [mainPhotoUrl, setMainPhotoUrl] = useState("");
+  const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const [googleRating, setGoogleRating] = useState("");
@@ -86,6 +90,14 @@ export function AddRestaurantClient({
     setGoogleMapsUrl(p.google_maps_url);
     setGooglePlaceId(p.google_place_id ?? "");
     setMainPhotoUrl(p.main_photo_url ?? "");
+    setPhotoUrls(
+      p.photo_urls && p.photo_urls.length > 0
+        ? p.photo_urls.slice(0, 6)
+        : p.main_photo_url
+        ? [p.main_photo_url]
+        : []
+    );
+    if (p.primary_cuisine) setPrimaryCuisine(p.primary_cuisine);
     setLatitude(p.latitude !== null ? String(p.latitude) : "");
     setLongitude(p.longitude !== null ? String(p.longitude) : "");
     setGoogleRating(p.google_rating !== null ? String(p.google_rating) : "");
@@ -115,6 +127,7 @@ export function AddRestaurantClient({
       setAddress("");
       setDescription("");
       setMainPhotoUrl("");
+      setPhotoUrls([]);
       setGooglePlaceId("");
     }
   }
@@ -210,14 +223,38 @@ export function AddRestaurantClient({
         <input type="hidden" name="longitude" value={longitude} />
         <input type="hidden" name="google_rating" value={googleRating} />
         <input type="hidden" name="google_review_count" value={googleReviewCount} />
+        <input type="hidden" name="gallery_photo_urls" value={JSON.stringify(photoUrls)} />
 
         {mainPhotoUrl && (
-          <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
-            <img
-              src={mainPhotoUrl}
-              alt={name || "Restaurant preview"}
-              className="h-48 w-full object-cover"
-            />
+          <div className="space-y-2">
+            <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
+              <img
+                src={mainPhotoUrl}
+                alt={name || "Restaurant preview"}
+                className="h-48 w-full object-cover"
+              />
+            </div>
+            {photoUrls.length > 1 && (
+              <div>
+                <p className="mb-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {photoUrls.length} gallery photos will be saved automatically
+                </p>
+                <div className="grid grid-cols-6 gap-1.5">
+                  {photoUrls.slice(0, 6).map((url, idx) => (
+                    <img
+                      key={`${url}-${idx}`}
+                      src={url}
+                      alt={`${name || "Restaurant"} preview ${idx + 1}`}
+                      className={`h-14 w-full rounded-lg object-cover border ${
+                        idx === 0
+                          ? "border-brand-500 ring-1 ring-brand-500/40"
+                          : "border-slate-200 dark:border-slate-800"
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -247,20 +284,19 @@ export function AddRestaurantClient({
 
           <div>
             <label className="block text-xs font-semibold mb-1">Municipality *</label>
-            <select
-              name="municipality_id"
-              required
+            <input type="hidden" name="municipality_id" value={municipalityId} />
+            <FilterDropdown
               value={municipalityId}
-              onChange={(e) => setMunicipalityId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="">Select town...</option>
-              {municipalities.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+              onChange={setMunicipalityId}
+              options={municipalities.map((m) => ({
+                value: String(m.id),
+                label: m.name,
+                sublabel: m.region,
+              }))}
+              placeholder="Select town..."
+              searchPlaceholder="Search town or region..."
+              icon={<MapPin className="h-4 w-4" />}
+            />
           </div>
 
           <div>
@@ -288,17 +324,20 @@ export function AddRestaurantClient({
 
           <div>
             <label className="block text-xs font-semibold mb-1">Price Range</label>
-            <select
-              name="price_range"
+            <input type="hidden" name="price_range" value={priceRange} />
+            <FilterDropdown
               value={priceRange}
-              onChange={(e) => setPriceRange(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
-            >
-              <option value="1">$ — Budget</option>
-              <option value="2">$$ — Moderate</option>
-              <option value="3">$$$ — Upscale</option>
-              <option value="4">$$$$ — Fine Dining</option>
-            </select>
+              onChange={(val) => setPriceRange(val || "2")}
+              options={[
+                { value: "1", label: "$ — Budget" },
+                { value: "2", label: "$$ — Moderate" },
+                { value: "3", label: "$$$ — Upscale" },
+                { value: "4", label: "$$$$ — Fine Dining" },
+              ]}
+              placeholder="Select price..."
+              searchable={false}
+              icon={<DollarSign className="h-4 w-4" />}
+            />
           </div>
 
           <div>

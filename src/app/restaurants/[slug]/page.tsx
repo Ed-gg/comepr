@@ -11,6 +11,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
+import { getCurrentUser } from "@/lib/auth-server";
 import { StarRating } from "@/components/restaurants/StarRating";
 import { RestaurantActions } from "@/components/restaurants/RestaurantActions";
 import { PhotoGallery } from "@/components/restaurants/PhotoGallery";
@@ -33,9 +34,7 @@ export default async function RestaurantDetailsPage({
 
   if (!restaurant) notFound();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getCurrentUser();
 
   let visitCount = 0;
   let isFavorite = false;
@@ -102,19 +101,28 @@ export default async function RestaurantDetailsPage({
 
   const hasVisited = visitCount > 0;
 
-  const [{ data: reviews }, { data: socialLinks }, { data: galleryPhotos }] = await Promise.all([
-    supabase
-      .from("reviews")
-      .select("*, profile:profiles(username, full_name, avatar_url)")
-      .eq("restaurant_id", restaurant.id)
-      .order("created_at", { ascending: false }),
-    supabase.from("restaurant_social_links").select("*").eq("restaurant_id", restaurant.id),
-    supabase
-      .from("restaurant_photos")
-      .select("id, url")
-      .eq("restaurant_id", restaurant.id)
-      .order("is_primary", { ascending: false }),
-  ]);
+  const [{ data: reviews }, { data: socialLinks }, { data: galleryPhotos }, { data: tagLinks }] =
+    await Promise.all([
+      supabase
+        .from("reviews")
+        .select("*, profile:profiles(username, full_name, avatar_url)")
+        .eq("restaurant_id", restaurant.id)
+        .order("created_at", { ascending: false }),
+      supabase.from("restaurant_social_links").select("*").eq("restaurant_id", restaurant.id),
+      supabase
+        .from("restaurant_photos")
+        .select("id, url")
+        .eq("restaurant_id", restaurant.id)
+        .order("is_primary", { ascending: false }),
+      supabase
+        .from("restaurant_tags")
+        .select("tag:tags(name)")
+        .eq("restaurant_id", restaurant.id),
+    ]);
+
+  const restaurantTags = (tagLinks ?? [])
+    .map((row) => (row.tag as unknown as { name: string } | null)?.name)
+    .filter((name): name is string => Boolean(name));
 
   const badge = getStatusBadge(restaurant.status);
   const mapsUrl =
@@ -180,6 +188,19 @@ export default async function RestaurantDetailsPage({
                 </>
               )}
             </p>
+            {restaurantTags.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {restaurantTags.map((tag) => (
+                  <Link
+                    key={tag}
+                    href={`/explore?q=${encodeURIComponent(tag)}`}
+                    className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-brand-500/15 hover:text-brand-500 transition-colors dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    {tag}
+                  </Link>
+                ))}
+              </div>
+            )}
             {restaurant.description && (
               <p className="mt-4 text-base leading-relaxed text-slate-700 dark:text-slate-300">
                 {restaurant.description}
