@@ -1180,11 +1180,18 @@ export function AdminDashboardClient({
                   return (
                     <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3">
-                        <p className="flex items-center gap-1 font-semibold">
-                          <span>{u.full_name || u.username}</span>
-                          {u.role === "admin" && <AdminBadge />}
-                        </p>
-                        <p className="text-xs text-slate-500">@{u.username}</p>
+                        <Link
+                          href={`/users/${encodeURIComponent(u.username)}`}
+                          className="group block"
+                        >
+                          <p className="flex items-center gap-1 font-semibold group-hover:text-brand-500">
+                            <span>{u.full_name || u.username}</span>
+                            {u.role === "admin" && <AdminBadge />}
+                          </p>
+                          <p className="text-xs text-slate-500 group-hover:text-brand-500">
+                            @{u.username}
+                          </p>
+                        </Link>
                       </td>
                       <td className="px-4 py-3 text-slate-500">{u.email || "—"}</td>
                       <td className="px-4 py-3">

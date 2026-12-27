@@ -13,6 +13,7 @@ import {
   Send,
   ChevronDown,
   ChevronUp,
+  UserX,
 } from "lucide-react";
 import { Avatar } from "@/components/profile/Avatar";
 import { AdminBadge } from "@/components/profile/AdminBadge";
@@ -23,7 +24,11 @@ import {
   createReviewReply,
   deleteReviewReply,
 } from "@/app/actions/interactions";
-import { moderateDeleteReview, moderateDeleteReviewReply } from "@/app/actions/admin";
+import {
+  banUserAdmin,
+  moderateDeleteReview,
+  moderateDeleteReviewReply,
+} from "@/app/actions/admin";
 
 export interface ReviewReplyItem {
   id: string;
@@ -262,6 +267,19 @@ export function CommunityReviews({
     }
   }
 
+  async function handleAdminBan(userId: string, username: string) {
+    if (!confirm(`Ban @${username}? They will not be able to sign in.`)) return;
+    setDeletingId(`ban:${userId}`);
+    setError(null);
+    const res = await banUserAdmin(userId, username, true, "Banned from review moderation");
+    setDeletingId(null);
+    if (res.error) {
+      setError(res.error);
+      return;
+    }
+    router.refresh();
+  }
+
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5 dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -416,7 +434,9 @@ export function CommunityReviews({
                 <div className="flex gap-3">
                   {/* Avatar + X-style vertical thread line */}
                   <div className="flex flex-col items-center shrink-0">
-                    <Avatar src={review.author.avatar_url} name={displayName} size="sm" />
+                    <Link href={`/users/${encodeURIComponent(review.author.username)}`}>
+                      <Avatar src={review.author.avatar_url} name={displayName} size="sm" />
+                    </Link>
                     {hasThreadLine && (
                       <div className="mt-1.5 w-0.5 flex-1 rounded-full bg-slate-200 dark:bg-slate-700/80" />
                     )}
@@ -427,12 +447,21 @@ export function CommunityReviews({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
-                          <span className="font-semibold text-slate-900 dark:text-white truncate">
+                          <Link
+                            href={`/users/${encodeURIComponent(review.author.username)}`}
+                            className="font-semibold text-slate-900 hover:text-brand-500 hover:underline dark:text-white truncate"
+                          >
                             {displayName}
-                          </span>
+                          </Link>
                           {review.author.role === "admin" && <AdminBadge />}
+                          <Link
+                            href={`/users/${encodeURIComponent(review.author.username)}`}
+                            className="text-xs text-slate-400 hover:text-brand-500"
+                          >
+                            @{review.author.username}
+                          </Link>
                           <span className="text-xs text-slate-400">
-                            @{review.author.username} · {formatShortDate(review.created_at)}
+                            · {formatShortDate(review.created_at)}
                           </span>
                         </div>
                         <div className="mt-0.5">
@@ -440,20 +469,37 @@ export function CommunityReviews({
                         </div>
                       </div>
 
-                      {canDelete && (
-                        <button
-                          type="button"
-                          disabled={deletingId === review.id}
-                          onClick={() => handleDelete(review)}
-                          title={
-                            isAdmin && review.user_id !== currentUserId
-                              ? "Remove review (Admin)"
-                              : "Delete your review"
-                          }
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                      {(canDelete || (isAdmin && review.user_id !== currentUserId)) && (
+                        <div className="flex items-center gap-1 shrink-0">
+                          {isAdmin && review.user_id !== currentUserId && (
+                            <button
+                              type="button"
+                              disabled={deletingId === `ban:${review.user_id}`}
+                              onClick={() =>
+                                handleAdminBan(review.user_id, review.author.username)
+                              }
+                              title={`Ban @${review.author.username} (Admin)`}
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-950/40"
+                            >
+                              <UserX className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              type="button"
+                              disabled={deletingId === review.id}
+                              onClick={() => handleDelete(review)}
+                              title={
+                                isAdmin && review.user_id !== currentUserId
+                                  ? "Remove review (Admin)"
+                                  : "Delete your review"
+                              }
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -514,12 +560,14 @@ export function CommunityReviews({
                     <div key={reply.id} className="flex gap-3 pt-1">
                       {/* Reply avatar + continuous vertical thread line */}
                       <div className="flex flex-col items-center shrink-0 w-8">
-                        <Avatar
-                          src={reply.author.avatar_url}
-                          name={replyAuthorName}
-                          size="xs"
-                          className="mt-0.5"
-                        />
+                        <Link href={`/users/${encodeURIComponent(reply.author.username)}`}>
+                          <Avatar
+                            src={reply.author.avatar_url}
+                            name={replyAuthorName}
+                            size="xs"
+                            className="mt-0.5"
+                          />
+                        </Link>
                         {keepLineGoing && (
                           <div className="mt-1.5 w-0.5 flex-1 rounded-full bg-slate-200 dark:bg-slate-700/80" />
                         )}
@@ -529,38 +577,67 @@ export function CommunityReviews({
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
-                              <span className="font-semibold text-slate-900 dark:text-white truncate">
+                              <Link
+                                href={`/users/${encodeURIComponent(reply.author.username)}`}
+                                className="font-semibold text-slate-900 hover:text-brand-500 hover:underline dark:text-white truncate"
+                              >
                                 {replyAuthorName}
-                              </span>
+                              </Link>
                               {reply.author.role === "admin" && <AdminBadge />}
+                              <Link
+                                href={`/users/${encodeURIComponent(reply.author.username)}`}
+                                className="text-xs text-slate-400 hover:text-brand-500"
+                              >
+                                @{reply.author.username}
+                              </Link>
                               <span className="text-xs text-slate-400">
-                                @{reply.author.username} · {formatShortDate(reply.created_at)}
+                                · {formatShortDate(reply.created_at)}
                               </span>
                             </div>
                             {parentReply && (
                               <p className="text-[11px] text-slate-400">
                                 Replying to{" "}
-                                <span className="font-medium text-brand-500">
+                                <Link
+                                  href={`/users/${encodeURIComponent(parentReply.author.username)}`}
+                                  className="font-medium text-brand-500 hover:underline"
+                                >
                                   @{parentReply.author.username}
-                                </span>
+                                </Link>
                               </p>
                             )}
                           </div>
 
-                          {canDeleteReply && (
-                            <button
-                              type="button"
-                              disabled={deletingId === reply.id}
-                              onClick={() => handleDeleteReply(reply)}
-                              title={
-                                isAdmin && reply.user_id !== currentUserId
-                                  ? "Remove reply (Admin)"
-                                  : "Delete your reply"
-                              }
-                              className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                          {(canDeleteReply || (isAdmin && reply.user_id !== currentUserId)) && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isAdmin && reply.user_id !== currentUserId && (
+                                <button
+                                  type="button"
+                                  disabled={deletingId === `ban:${reply.user_id}`}
+                                  onClick={() =>
+                                    handleAdminBan(reply.user_id, reply.author.username)
+                                  }
+                                  title={`Ban @${reply.author.username} (Admin)`}
+                                  className="rounded-lg p-1 text-slate-400 hover:bg-amber-50 hover:text-amber-600 dark:hover:bg-amber-950/40"
+                                >
+                                  <UserX className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {canDeleteReply && (
+                                <button
+                                  type="button"
+                                  disabled={deletingId === reply.id}
+                                  onClick={() => handleDeleteReply(reply)}
+                                  title={
+                                    isAdmin && reply.user_id !== currentUserId
+                                      ? "Remove reply (Admin)"
+                                      : "Delete your reply"
+                                  }
+                                  className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-950/40"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
 

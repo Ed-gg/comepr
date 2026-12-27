@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getSiteUrlFromHeaders } from "@/lib/site-url";
-import { validateUsername } from "@/lib/username-moderation";
+import { validateUsername, validateUserContent } from "@/lib/username-moderation";
 
 export async function signIn(formData: FormData) {
   const supabase = await createClient();
@@ -78,8 +78,16 @@ export async function updateProfileSettings(formData: FormData) {
     redirect(`/settings?error=${encodeURIComponent(usernameCheck.error || "Invalid username.")}`);
   }
   const username = usernameCheck.username;
-  const full_name = String(formData.get("full_name") || "").trim();
-  const bio = String(formData.get("bio") || "").trim();
+  const fullNameCheck = validateUserContent(String(formData.get("full_name") || ""), "Full name", 80);
+  if (!fullNameCheck.ok) {
+    redirect(`/settings?error=${encodeURIComponent(fullNameCheck.error || "Invalid full name.")}`);
+  }
+  const full_name = fullNameCheck.value;
+  const bioCheck = validateUserContent(String(formData.get("bio") || ""), "Bio", 300);
+  if (!bioCheck.ok) {
+    redirect(`/settings?error=${encodeURIComponent(bioCheck.error || "Invalid bio.")}`);
+  }
+  const bio = bioCheck.value;
   const home_municipality_id = formData.get("home_municipality_id")
     ? Number(formData.get("home_municipality_id"))
     : null;

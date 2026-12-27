@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { validateUsername } from "@/lib/username-moderation";
+import { validateUsername, validateUserContent } from "@/lib/username-moderation";
 
 export async function updateProfile(formData: FormData) {
   const supabase = await createClient();
@@ -12,7 +12,11 @@ export async function updateProfile(formData: FormData) {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const fullName = String(formData.get("full_name") || "").trim() || null;
+  const fullNameCheck = validateUserContent(String(formData.get("full_name") || ""), "Full name", 80);
+  if (!fullNameCheck.ok) {
+    redirect(`/settings?error=${encodeURIComponent(fullNameCheck.error || "Invalid full name.")}`);
+  }
+  const fullName = fullNameCheck.value || null;
   const rawUsername = String(formData.get("username") || "").trim();
   let username: string | null = null;
   if (rawUsername) {
@@ -22,9 +26,13 @@ export async function updateProfile(formData: FormData) {
     }
     username = check.username;
   }
-  const bio = String(formData.get("bio") || "").trim() || null;
+  const bioCheck = validateUserContent(String(formData.get("bio") || ""), "Bio", 300);
+  if (!bioCheck.ok) {
+    redirect(`/settings?error=${encodeURIComponent(bioCheck.error || "Invalid bio.")}`);
+  }
+  const bio = bioCheck.value || null;
 
-  await supabase
+  const { error } = await supabase
     .from("profiles")
     .upsert(
       {
@@ -37,8 +45,18 @@ export async function updateProfile(formData: FormData) {
       { onConflict: "id" }
     );
 
+  if (error) {
+    redirect(
+      `/settings?error=${encodeURIComponent(
+        error.code === "23505" ? "That username is already taken." : error.message
+      )}`
+    );
+  }
+
   revalidatePath("/", "layout");
   revalidatePath("/settings");
+  if (username) revalidatePath(`/users/${username}`);
+  redirect("/settings?saved=1");
 }
 
 function extractAvatarStoragePath(url: string | null | undefined, userId: string): string | null {

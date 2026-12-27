@@ -7,6 +7,7 @@ import { notifyAdmin } from "@/lib/notifications";
 import { getSiteUrl } from "@/lib/site-url";
 import { getSiteSettings } from "@/lib/site-settings";
 import { invalidateCatalogCache } from "@/lib/restaurants-server";
+import { validateUserContent } from "@/lib/username-moderation";
 
 function slugify(text: string): string {
   return (
@@ -371,8 +372,16 @@ export async function upsertReview(formData: FormData) {
     throw new Error("Rating must be between 0.5 and 5.0.");
   }
   const rating = Math.round(ratingRaw * 2) / 2;
-  const title = String(formData.get("title") || "").trim().slice(0, 120) || null;
-  const body = String(formData.get("body") || "").trim().slice(0, 2000) || null;
+  const titleCheck = validateUserContent(String(formData.get("title") || ""), "Review headline", 120);
+  if (!titleCheck.ok) {
+    throw new Error(titleCheck.error || "Invalid review headline.");
+  }
+  const bodyCheck = validateUserContent(String(formData.get("body") || ""), "Review", 2000);
+  if (!bodyCheck.ok) {
+    throw new Error(bodyCheck.error || "Invalid review text.");
+  }
+  const title = titleCheck.value || null;
+  const body = bodyCheck.value || null;
   const privateNotes = String(formData.get("private_notes") || "").trim().slice(0, 2000) || null;
 
   const { error } = await supabase.from("reviews").upsert(
@@ -443,11 +452,11 @@ export async function createReviewReply(formData: FormData): Promise<{
   const reviewId = String(formData.get("review_id") || "").trim();
   const parentReplyId = String(formData.get("parent_reply_id") || "").trim() || null;
   const slug = String(formData.get("slug") || "").trim();
-  const body = String(formData.get("body") || "").trim();
-
   if (!reviewId) return { error: "Missing review reference." };
+  const replyCheck = validateUserContent(String(formData.get("body") || ""), "Reply", 1000);
+  if (!replyCheck.ok) return { error: replyCheck.error || "Invalid reply." };
+  const body = replyCheck.value;
   if (body.length < 1) return { error: "Reply cannot be empty." };
-  if (body.length > 1000) return { error: "Reply must be 1,000 characters or less." };
 
   const { data: inserted, error } = await supabase
     .from("review_replies")

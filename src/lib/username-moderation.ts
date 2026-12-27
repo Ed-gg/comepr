@@ -255,3 +255,88 @@ export function validateUsername(
 
   return { ok: true, username };
 }
+
+// ============================================================
+// Light Content Moderation (Reviews, Replies & Bios)
+// Blocks hate/racial/homophobic/ableist slurs only.
+// Everyday swear words (fuck, shit, damn, cabrón, etc.) are ALLOWED.
+// ============================================================
+const SLUR_SUBSTRING_LIST = [
+  "nigger",
+  "nigga",
+  "wetback",
+  "beaner",
+  "faggot",
+  "retard",
+  "tranny",
+  "shemale",
+  "maricon",
+];
+
+const SLUR_TOKEN_SET = new Set([
+  "chink",
+  "coon",
+  "fag",
+  "kike",
+  "kkk",
+  "spic",
+  "nig",
+]);
+
+export function containsSlur(raw: string): boolean {
+  if (!raw || !raw.trim()) return false;
+
+  const lower = normalizeLeet(raw);
+  const compact = lower.replace(/[^a-z]/g, "");
+  const compactDestretched = collapseStretchedLetters(compact);
+
+  // 1. Check severe slurs across de-leeted, separator-stripped text (handles "f.a.g.g.o.t", "n1gg3r")
+  for (const slur of SLUR_SUBSTRING_LIST) {
+    if (compact.includes(slur) || compactDestretched.includes(slur)) {
+      return true;
+    }
+  }
+
+  // 2. Check standalone tokens (handles "spic", "coon", "kike", "kkk", "fag" without hitting "spicy", "raccoon", "kevin")
+  const tokens = raw
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .split(/[^a-zA-Z0-9@$!+€|]+/)
+    .map((t) => normalizeLeet(t).replace(/[^a-z]/g, ""))
+    .filter(Boolean);
+
+  for (const token of tokens) {
+    if (SLUR_TOKEN_SET.has(token) || SLUR_TOKEN_SET.has(collapseStretchedLetters(token))) {
+      return true;
+    }
+  }
+
+  // Also catch explicit "k_k_k" / "k.k.k" style evasion
+  if (/(?:^|[^a-z])k[\s._-]*k[\s._-]*k(?:[^a-z]|$)/i.test(raw)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function validateUserContent(
+  raw: string,
+  label: string,
+  maxLength: number
+): { ok: boolean; value: string; error?: string } {
+  const value = raw.trim();
+  if (value.length > maxLength) {
+    return {
+      ok: false,
+      value,
+      error: `${label} must be ${maxLength.toLocaleString()} characters or less.`,
+    };
+  }
+  if (containsSlur(value)) {
+    return {
+      ok: false,
+      value,
+      error: `Your ${label.toLowerCase()} contains a slur that isn't allowed on ComePR.`,
+    };
+  }
+  return { ok: true, value };
+}
