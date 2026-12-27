@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { invalidateCatalogCache } from "@/lib/restaurants-server";
 import { getSiteSettings } from "@/lib/site-settings";
-import { notifyAdmin } from "@/lib/notifications";
+import { notifyAdminRestaurantSubmission } from "@/lib/notifications";
 import { getSiteUrl } from "@/lib/site-url";
 
 function isSafeUrl(val: string): boolean {
@@ -296,13 +296,32 @@ export async function addRestaurant(
     redirect(`/restaurants/${slug}`);
   }
 
-  void notifyAdmin({
-    title: `ComePR: Pending Restaurant Submission`,
-    body: `${valid.name} (${valid.address}) is waiting for approval in the Admin Queue.`,
-    priority: "default",
-    tags: ["round_pushpin"],
-    clickUrl: `${getSiteUrl()}/admin`,
-  });
+  const { data: submitterProfile } = await supabase
+    .from("profiles")
+    .select("username, full_name")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const submitterLabel =
+    submitterProfile?.full_name ||
+    (submitterProfile?.username ? `@${submitterProfile.username}` : user.email || "User");
+
+  try {
+    await notifyAdminRestaurantSubmission({
+      restaurantId: inserted.id,
+      name: valid.name,
+      slug,
+      address: valid.address,
+      cuisine: valid.primary_cuisine,
+      googleRating: valid.google_rating,
+      googleReviewCount: valid.google_review_count,
+      photoUrl: effectiveMainPhoto,
+      submitterLabel,
+      siteUrl: getSiteUrl(),
+    });
+  } catch {
+    // Non-fatal: submission is still safely stored in the pending queue
+  }
 
   return { pending: true };
 }

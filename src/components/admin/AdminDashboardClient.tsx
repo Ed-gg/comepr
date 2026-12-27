@@ -129,7 +129,7 @@ interface AdminDashboardClientProps {
   migrationReady: boolean;
   migration009Ready: boolean;
   notifyConfigured: boolean;
-  notifyProvider: "ntfy" | "discord" | "slack" | "webhook" | null;
+  notifyProvider: "discord-bot" | "ntfy" | "discord" | "slack" | "webhook" | null;
   stats: {
     totalRestaurants: number;
     pendingCount: number;
@@ -1598,8 +1598,10 @@ export function AdminDashboardClient({
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {notifyConfigured
-                    ? `Connected via ${notifyProvider?.toUpperCase() ?? "Webhook"}. You'll receive alerts for bug reports, feature requests, restaurant reports, and pending submissions.`
-                    : "Not configured yet. Add ADMIN_NOTIFY_WEBHOOK_URL to .env.local (supports free ntfy.sh iOS/Android push, Discord webhooks, or Slack webhooks)."}
+                    ? notifyProvider === "discord-bot"
+                      ? "Connected via Discord Bot with interactive Approve / Reject buttons. Alerts include bug reports, feature requests, restaurant reports, and pending submissions."
+                      : `Connected via ${notifyProvider?.toUpperCase() ?? "Webhook"}. You'll receive alerts for bug reports, feature requests, restaurant reports, and pending submissions.`
+                    : "Not configured yet. Add Discord Bot env vars (interactive Approve/Reject buttons) or ADMIN_NOTIFY_WEBHOOK_URL in Vercel."}
                 </p>
               </div>
               <button
