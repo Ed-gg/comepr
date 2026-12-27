@@ -36,7 +36,7 @@ export default async function AdminPage() {
     { count: totalUsers },
     { count: totalVisits },
     { count: pausedReviewsCount },
-    { data: pendingRaw },
+    { data: pendingRaw, error: pendingError },
     { data: restaurantsRaw },
     { data: reportsRaw },
     { data: usersRaw },
@@ -52,7 +52,7 @@ export default async function AdminPage() {
     supabase
       .from("restaurants")
       .select(
-        "id, name, slug, address, description, primary_cuisine, google_rating, google_review_count, main_photo_url, is_local_business, created_at, municipality:municipalities(name), creator:profiles(username, full_name)"
+        "id, name, slug, address, description, primary_cuisine, google_rating, google_review_count, main_photo_url, is_local_business, created_at, municipality:municipalities(name), creator:profiles!created_by(username, full_name)"
       )
       .eq("is_approved", false)
       .order("created_at", { ascending: false }),
@@ -102,6 +102,9 @@ export default async function AdminPage() {
 
   const migrationReady = !settingsResult.error && !auditResult.error;
   const migration009Ready = !usersBanResult.error && !feedbackResult.error;
+  if (pendingError) {
+    console.error("Failed to load pending restaurants:", pendingError);
+  }
 
   const banInfoById = new Map<string, { is_banned: boolean; ban_reason: string | null }>();
   if (!usersBanResult.error && usersBanResult.data) {

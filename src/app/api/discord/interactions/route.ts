@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { invalidateCatalogCache } from "@/lib/restaurants-server";
 import { getSiteUrl } from "@/lib/site-url";
@@ -51,6 +51,8 @@ interface DiscordEmbed {
 
 interface DiscordInteraction {
   type: number;
+  application_id?: string;
+  token?: string;
   data?: {
     custom_id?: string;
   };
@@ -95,6 +97,21 @@ function updateStatusField(
   return [{ ...base, color, fields }];
 }
 
+async function editOriginalInteractionMessage(
+  applicationId: string,
+  token: string,
+  body: Record<string, unknown>
+) {
+  await fetch(
+    `https://discord.com/api/v10/webhooks/${applicationId}/${token}/messages/@original`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
+}
+
 export async function POST(request: Request) {
   const publicKey = process.env.DISCORD_PUBLIC_KEY?.trim();
   if (!publicKey) {
@@ -105,7 +122,11 @@ export async function POST(request: Request) {
   const timestamp = request.headers.get("x-signature-timestamp") || "";
   const rawBody = await request.text();
 
-  if (!signature || !timestamp || !verifyDiscordSignature(rawBody, signature, timestamp, publicKey)) {
+  if (
+    !signature ||
+    !timestamp ||
+    !verifyDiscordSignature(rawBody, signature, timestamp, publicKey)
+  ) {
     return NextResponse.json({ error: "Invalid request signature" }, { status: 401 });
   }
 
@@ -130,17 +151,14 @@ export async function POST(request: Request) {
         data: {
           content:
             "Unauthorized: only the configured ComePR admin Discord ID can approve or reject submissions.",
-          flags: 64, // EPHEMERAL (visible only to clicker)
+          flags: 64, // EPHEMERAL
         },
       });
     }
 
     const customId = interaction.data?.custom_id || "";
     const [action, restaurantId] = customId.split(":");
-    if (
-      (action !== "rest_approve" && action !== "rest_reject") ||
-      !restaurantId
-    ) {
+    if ((action !== "rest_approve" && action !== "rest_reject") || !restaurantId) {
       return NextResponse.json({
         type: 4,
         data: { content: "Unknown button action.", flags: 64 },
@@ -152,44 +170,101 @@ export async function POST(request: Request) {
       return NextResponse.json({
         type: 4,
         data: {
-          content: "SUPABASE_SERVICE_ROLE_KEY is missing on the server.",
+          content: "SUPABASE_SERVICE_ROLE_KEY is missing in Vercel Production env vars.",
           flags: 64,
         },
       });
     }
 
+    const appId = interaction.application_id;
+    const token = interaction.token;
     const actorName = discordUser?.username ? `@${discordUser.username}` : "Admin";
+    const originalEmbeds = interaction.message?.embeds;
     const siteUrl = getSiteUrl();
 
-    // Look up restaurant first so we can report its status accurately
-    const { data: restaurant } = await admin
-      .from("restaurants")
-      .select("id, name, slug, is_approved")
-      .eq("id", restaurantId)
-      .maybeSingle();
-
-    if (!restaurant) {
+    if (!appId || !token) {
       return NextResponse.json({
-        type: 7, // UPDATE_MESSAGE
-        data: {
-          embeds: updateStatusField(
-            interaction.message?.embeds,
-            `ℹ️ Already deleted or not found (checked by ${actorName})`,
-            0x64748b
-          ),
-          components: [],
-        },
+        type: 4,
+        data: { content: "Missing Discord interaction token.", flags: 64 },
       });
     }
 
-    if (action === "rest_approve") {
-      if (restaurant.is_approved) {
-        return NextResponse.json({
-          type: 7,
-          data: {
+    // Respond immediately (< 5ms) with DEFERRED_UPDATE_MESSAGE so Discord never times out
+    // (Discord strictly requires an initial response within 3 seconds).
+    after(async () => {
+      try {
+        const { data: restaurant, error: fetchErr } = await admin
+          .from("restaurants")
+          .select("id, name, slug, is_approved")
+          .eq("id", restaurantId)
+          .maybeSingle();
+
+        if (fetchErr) {
+          await editOriginalInteractionMessage(appId, token, {
             embeds: updateStatusField(
-              interaction.message?.embeds,
-              `✅ Already approved (checked by ${actorName})`,
+              originalEmbeds,
+              `⚠️ Error loading restaurant: ${fetchErr.message}`,
+              0xf59e0b
+            ),
+          });
+          return;
+        }
+
+        if (!restaurant) {
+          await editOriginalInteractionMessage(appId, token, {
+            embeds: updateStatusField(
+              originalEmbeds,
+              `ℹ️ Already deleted or not found (checked by ${actorName})`,
+              0x64748b
+            ),
+            components: [],
+          });
+          return;
+        }
+
+        if (action === "rest_approve") {
+          if (!restaurant.is_approved) {
+            const { error: approveErr } = await admin
+              .from("restaurants")
+              .update({ is_approved: true })
+              .eq("id", restaurantId);
+
+            if (approveErr) {
+              await editOriginalInteractionMessage(appId, token, {
+                embeds: updateStatusField(
+                  originalEmbeds,
+                  `⚠️ Failed to approve: ${approveErr.message}`,
+                  0xf59e0b
+                ),
+              });
+              return;
+            }
+
+            try {
+              await admin.from("admin_audit_logs").insert({
+                actor_id: null,
+                action: "restaurant.approve.discord",
+                target_type: "restaurant",
+                target_id: restaurantId,
+                summary: `Approved "${restaurant.name}" via Discord (${actorName})`,
+              });
+            } catch {
+              // Non-fatal
+            }
+
+            invalidateCatalogCache();
+            revalidatePath("/admin");
+            revalidatePath("/explore");
+            revalidatePath("/map");
+            revalidatePath("/");
+          }
+
+          await editOriginalInteractionMessage(appId, token, {
+            embeds: updateStatusField(
+              originalEmbeds,
+              restaurant.is_approved
+                ? `✅ Already approved (checked by ${actorName})`
+                : `✅ Approved by ${actorName}`,
               0x10b981
             ),
             components: [
@@ -205,103 +280,62 @@ export async function POST(request: Request) {
                 ],
               },
             ],
-          },
-        });
-      }
+          });
+          return;
+        }
 
-      const { error } = await admin
-        .from("restaurants")
-        .update({ is_approved: true })
-        .eq("id", restaurantId);
+        // rest_reject
+        const { error: deleteErr } = await admin
+          .from("restaurants")
+          .delete()
+          .eq("id", restaurantId);
 
-      if (error) {
-        return NextResponse.json({
-          type: 4,
-          data: { content: `Failed to approve: ${error.message}`, flags: 64 },
-        });
-      }
+        if (deleteErr) {
+          await editOriginalInteractionMessage(appId, token, {
+            embeds: updateStatusField(
+              originalEmbeds,
+              `⚠️ Failed to reject: ${deleteErr.message}`,
+              0xf59e0b
+            ),
+          });
+          return;
+        }
 
-      try {
-        await admin.from("admin_audit_logs").insert({
-          actor_id: null,
-          action: "restaurant.approve.discord",
-          target_type: "restaurant",
-          target_id: restaurantId,
-          summary: `Approved "${restaurant.name}" via Discord (${actorName})`,
-        });
-      } catch {
-        // Non-fatal
-      }
+        try {
+          await admin.from("admin_audit_logs").insert({
+            actor_id: null,
+            action: "restaurant.delete.discord",
+            target_type: "restaurant",
+            target_id: restaurantId,
+            summary: `Rejected / deleted "${restaurant.name}" via Discord (${actorName})`,
+          });
+        } catch {
+          // Non-fatal
+        }
 
-      invalidateCatalogCache();
-      revalidatePath("/admin");
-      revalidatePath("/explore");
-      revalidatePath("/map");
-      revalidatePath("/");
+        invalidateCatalogCache();
+        revalidatePath("/admin");
+        revalidatePath("/explore");
+        revalidatePath("/map");
+        revalidatePath("/");
 
-      return NextResponse.json({
-        type: 7, // UPDATE_MESSAGE
-        data: {
+        await editOriginalInteractionMessage(appId, token, {
           embeds: updateStatusField(
-            interaction.message?.embeds,
-            `✅ Approved by ${actorName}`,
-            0x10b981
+            originalEmbeds,
+            `❌ Rejected & deleted by ${actorName}`,
+            0xef4444
           ),
-          components: [
-            {
-              type: 1,
-              components: [
-                {
-                  type: 2,
-                  style: 5,
-                  label: "View Live",
-                  url: `${siteUrl}/restaurants/${restaurant.slug}`,
-                },
-              ],
-            },
-          ],
-        },
-      });
-    }
-
-    // rest_reject
-    const { error } = await admin.from("restaurants").delete().eq("id", restaurantId);
-    if (error) {
-      return NextResponse.json({
-        type: 4,
-        data: { content: `Failed to reject: ${error.message}`, flags: 64 },
-      });
-    }
-
-    try {
-      await admin.from("admin_audit_logs").insert({
-        actor_id: null,
-        action: "restaurant.delete.discord",
-        target_type: "restaurant",
-        target_id: restaurantId,
-        summary: `Rejected / deleted "${restaurant.name}" via Discord (${actorName})`,
-      });
-    } catch {
-      // Non-fatal
-    }
-
-    invalidateCatalogCache();
-    revalidatePath("/admin");
-    revalidatePath("/explore");
-    revalidatePath("/map");
-    revalidatePath("/");
-
-    return NextResponse.json({
-      type: 7, // UPDATE_MESSAGE
-      data: {
-        embeds: updateStatusField(
-          interaction.message?.embeds,
-          `❌ Rejected & deleted by ${actorName}`,
-          0xef4444
-        ),
-        components: [],
-      },
+          components: [],
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unexpected error";
+        await editOriginalInteractionMessage(appId, token, {
+          embeds: updateStatusField(originalEmbeds, `⚠️ Error: ${msg}`, 0xf59e0b),
+        });
+      }
     });
+
+    return NextResponse.json({ type: 6 }); // DEFERRED_UPDATE_MESSAGE
   }
 
   return NextResponse.json({ error: "Unsupported interaction type" }, { status: 400 });
