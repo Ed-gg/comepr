@@ -3,6 +3,29 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --brand-50: 255 244 237;
+    --brand-100: 255 230 213;
+    --brand-200: 254 204 170;
+    --brand-300: 253 171 116;
+    --brand-400: 251 125 60;
+    --brand-500: 242 90 25;
+    --brand-600: 227 64 15;
+    --brand-700: 188 46 14;
+    --brand-800: 150 38 20;
+    --brand-900: 121 34 20;
+    --visited-50: 236 253 245;
+    --visited-100: 209 250 229;
+    --visited-200: 167 243 208;
+    --visited-300: 110 231 183;
+    --visited-400: 52 211 153;
+    --visited-500: 16 185 129;
+    --visited-600: 5 150 105;
+    --visited-700: 4 120 87;
+    --visited-800: 6 95 70;
+    --visited-900: 6 78 59;
+  }
+
   body {
     @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased;
   }

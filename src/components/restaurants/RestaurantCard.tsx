@@ -35,6 +35,8 @@ export function RestaurantCard({
             <img
               src={restaurant.main_photo_url}
               alt={restaurant.name}
+              loading="lazy"
+              decoding="async"
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
             />
           ) : (
@@ -67,7 +69,7 @@ export function RestaurantCard({
               </div>
             </div>
             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-              <MapPin className="h-3.5 w-3.5 text-brand-500 shrink-0" />
+              <MapPin className="h-3.5 w-3.5 text-visited-500 shrink-0" />
               <span>{municipalityName}</span>
             </p>
             {visibleTags.length > 0 && (
@@ -112,6 +114,8 @@ export function RestaurantCard({
           <img
             src={restaurant.main_photo_url}
             alt={restaurant.name}
+            loading="lazy"
+            decoding="async"
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
         ) : (
@@ -125,11 +129,6 @@ export function RestaurantCard({
           {isVisited && (
             <span className="inline-flex items-center gap-1 rounded-full bg-visited-500 px-2.5 py-0.5 text-[11px] font-semibold text-white shadow">
               <Check className="h-3 w-3" /> Visited
-            </span>
-          )}
-          {restaurant.is_local_business && (
-            <span className="rounded-full bg-slate-900/75 px-2 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
-              Local PR
             </span>
           )}
         </div>
@@ -162,7 +161,7 @@ export function RestaurantCard({
         </div>
 
         <p className="mt-1 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-          <MapPin className="h-3.5 w-3.5 text-brand-500 shrink-0" />
+          <MapPin className="h-3.5 w-3.5 text-visited-500 shrink-0" />
           <span className="truncate">{municipalityName}</span>
         </p>
 

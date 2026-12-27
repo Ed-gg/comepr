@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { validateUsername } from "@/lib/username-moderation";
 
 export async function updateProfile(formData: FormData) {
   const supabase = await createClient();
@@ -12,7 +13,15 @@ export async function updateProfile(formData: FormData) {
   if (!user) redirect("/login");
 
   const fullName = String(formData.get("full_name") || "").trim() || null;
-  const username = String(formData.get("username") || "").trim() || null;
+  const rawUsername = String(formData.get("username") || "").trim();
+  let username: string | null = null;
+  if (rawUsername) {
+    const check = validateUsername(rawUsername);
+    if (!check.ok) {
+      redirect(`/settings?error=${encodeURIComponent(check.error || "Invalid username.")}`);
+    }
+    username = check.username;
+  }
   const bio = String(formData.get("bio") || "").trim() || null;
 
   await supabase

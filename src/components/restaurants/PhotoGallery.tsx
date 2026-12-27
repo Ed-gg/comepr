@@ -29,6 +29,8 @@ export function PhotoGallery({ photos }: PhotoGalleryProps) {
             <img
               src={photo.url}
               alt="Restaurant photo"
+              loading="lazy"
+              decoding="async"
               onClick={() => setSelected(photo.url)}
               className="h-full w-full cursor-pointer object-cover transition-transform duration-300 group-hover:scale-105"
             />

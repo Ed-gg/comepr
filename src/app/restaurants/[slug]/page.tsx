@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -13,11 +14,54 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { getCurrentUser } from "@/lib/auth-server";
 import { getGooglePlaceReviews } from "@/lib/google-reviews";
+import { getSiteSettings } from "@/lib/site-settings";
 import { StarRating } from "@/components/restaurants/StarRating";
-import { RestaurantActions } from "@/components/restaurants/RestaurantActions";
+import {
+  RestaurantActions,
+  type LatestVisitDetails,
+} from "@/components/restaurants/RestaurantActions";
 import { PhotoGallery } from "@/components/restaurants/PhotoGallery";
 import { GoogleReviewsList } from "@/components/restaurants/GoogleReviewsList";
+import {
+  CommunityReviews,
+  type CommunityReviewItem,
+} from "@/components/restaurants/CommunityReviews";
 import { formatPriceRange, getStatusBadge } from "@/lib/restaurants";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const supabase = await createClient();
+  const { data: restaurant } = await supabase
+    .from("restaurants")
+    .select("name, description, primary_cuisine, main_photo_url, municipality:municipalities(name)")
+    .eq("slug", slug)
+    .maybeSingle();
+
+  if (!restaurant) {
+    return { title: "Restaurant Not Found" };
+  }
+
+  const town =
+    (restaurant.municipality as unknown as { name?: string } | null)?.name ?? "Puerto Rico";
+  const title = `${restaurant.name} — ${town}`;
+  const description =
+    restaurant.description ||
+    `Discover ${restaurant.name}${restaurant.primary_cuisine ? ` (${restaurant.primary_cuisine})` : ""} in ${town}, Puerto Rico on ComePR.`;
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title: `${title} | ComePR`,
+      description,
+      images: restaurant.main_photo_url ? [{ url: restaurant.main_photo_url }] : undefined,
+    },
+  };
+}
 
 export default async function RestaurantDetailsPage({
   params,
@@ -35,51 +79,88 @@ export default async function RestaurantDetailsPage({
 
   if (!restaurant) notFound();
 
-  const user = await getCurrentUser();
+  const [user, siteSettings] = await Promise.all([getCurrentUser(), getSiteSettings()]);
 
   let visitCount = 0;
+  let latestVisit: LatestVisitDetails | null = null;
   let isFavorite = false;
   let isWantToVisit = false;
+  let isAdmin = false;
   let userLists: { id: string; title: string }[] = [];
   let initialCollectionIds: string[] = [];
 
   if (user) {
-    const [{ count: vCount }, { data: fav }, { data: want }, { data: lists }] =
-      await Promise.all([
-        supabase
-          .from("visits")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", user.id)
-          .eq("restaurant_id", restaurant.id),
-        supabase
-          .from("favorites")
-          .select("restaurant_id")
-          .eq("user_id", user.id)
-          .eq("restaurant_id", restaurant.id)
-          .maybeSingle(),
-        supabase
-          .from("want_to_visit")
-          .select("id")
-          .eq("user_id", user.id)
-          .eq("restaurant_id", restaurant.id)
-          .maybeSingle(),
-        supabase
-          .from("custom_lists")
-          .select("id, title")
-          .eq("user_id", user.id)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("recently_viewed")
-          .upsert(
-            { user_id: user.id, restaurant_id: restaurant.id, viewed_at: new Date().toISOString() },
-            { onConflict: "user_id,restaurant_id" }
-          ),
-      ]);
+    const [
+      { count: vCount },
+      { data: latestVisitRow },
+      { data: fav },
+      { data: want },
+      { data: lists },
+      { data: profileRow },
+    ] = await Promise.all([
+      supabase
+        .from("visits")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id)
+        .eq("restaurant_id", restaurant.id),
+      supabase
+        .from("visits")
+        .select("id, visited_at, rating, estimated_spend, companions, private_notes")
+        .eq("user_id", user.id)
+        .eq("restaurant_id", restaurant.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from("favorites")
+        .select("restaurant_id")
+        .eq("user_id", user.id)
+        .eq("restaurant_id", restaurant.id)
+        .maybeSingle(),
+      supabase
+        .from("want_to_visit")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("restaurant_id", restaurant.id)
+        .maybeSingle(),
+      supabase
+        .from("custom_lists")
+        .select("id, title")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false }),
+      supabase.from("profiles").select("role").eq("id", user.id).maybeSingle(),
+      supabase
+        .from("recently_viewed")
+        .upsert(
+          { user_id: user.id, restaurant_id: restaurant.id, viewed_at: new Date().toISOString() },
+          { onConflict: "user_id,restaurant_id" }
+        ),
+    ]);
 
     visitCount = vCount ?? 0;
     isFavorite = Boolean(fav);
     isWantToVisit = Boolean(want);
+    isAdmin = profileRow?.role === "admin";
     userLists = lists ?? [];
+
+    if (latestVisitRow) {
+      const { data: journalRow } = await supabase
+        .from("food_journal_entries")
+        .select("experience")
+        .eq("user_id", user.id)
+        .eq("visit_id", latestVisitRow.id)
+        .maybeSingle();
+
+      latestVisit = {
+        id: latestVisitRow.id,
+        visited_at: latestVisitRow.visited_at,
+        rating: latestVisitRow.rating,
+        estimated_spend: latestVisitRow.estimated_spend,
+        companions: latestVisitRow.companions,
+        private_notes: latestVisitRow.private_notes,
+        experience: journalRow?.experience ?? null,
+      };
+    }
 
     if (userLists.length > 0) {
       const { data: existingLinks } = await supabase
@@ -96,20 +177,57 @@ export default async function RestaurantDetailsPage({
 
   const hasVisited = visitCount > 0;
 
-  const [googleReviews, { data: socialLinks }, { data: galleryPhotos }, { data: tagLinks }] =
-    await Promise.all([
-      getGooglePlaceReviews(restaurant.google_place_id),
-      supabase.from("restaurant_social_links").select("*").eq("restaurant_id", restaurant.id),
-      supabase
-        .from("restaurant_photos")
-        .select("id, url")
-        .eq("restaurant_id", restaurant.id)
-        .order("is_primary", { ascending: false }),
-      supabase
-        .from("restaurant_tags")
-        .select("tag:tags(name)")
-        .eq("restaurant_id", restaurant.id),
-    ]);
+  const [
+    googleReviews,
+    { data: socialLinks },
+    { data: galleryPhotos },
+    { data: tagLinks },
+    communityReviewsResult,
+  ] = await Promise.all([
+    getGooglePlaceReviews(restaurant.google_place_id),
+    supabase.from("restaurant_social_links").select("*").eq("restaurant_id", restaurant.id),
+    supabase
+      .from("restaurant_photos")
+      .select("id, url")
+      .eq("restaurant_id", restaurant.id)
+      .order("is_primary", { ascending: false }),
+    supabase
+      .from("restaurant_tags")
+      .select("tag:tags(name)")
+      .eq("restaurant_id", restaurant.id),
+    siteSettings.community_ratings_enabled
+      ? supabase
+          .from("reviews")
+          .select(
+            "id, user_id, rating, title, body, created_at, author:profiles(username, full_name, avatar_url, role)"
+          )
+          .eq("restaurant_id", restaurant.id)
+          .order("created_at", { ascending: false })
+      : Promise.resolve({ data: [] }),
+  ]);
+
+  const communityReviews: CommunityReviewItem[] = (communityReviewsResult.data ?? []).map((r) => {
+    const author = r.author as unknown as {
+      username?: string;
+      full_name?: string | null;
+      avatar_url?: string | null;
+      role?: string;
+    } | null;
+    return {
+      id: r.id,
+      user_id: r.user_id,
+      rating: Number(r.rating),
+      title: r.title,
+      body: r.body,
+      created_at: r.created_at,
+      author: {
+        username: author?.username ?? "user",
+        full_name: author?.full_name ?? null,
+        avatar_url: author?.avatar_url ?? null,
+        role: author?.role ?? "user",
+      },
+    };
+  });
 
   const restaurantTags = (tagLinks ?? [])
     .map((row) => (row.tag as unknown as { name: string } | null)?.name)
@@ -199,20 +317,47 @@ export default async function RestaurantDetailsPage({
             )}
           </div>
 
-          {/* Google Maps Rating Card */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Google Maps Rating
-            </p>
-            <div className="mt-2 flex items-center gap-2">
-              <StarRating rating={restaurant.google_rating} size="md" />
-              {restaurant.google_review_count !== null && (
-                <span className="text-xs text-slate-500">
-                  ({restaurant.google_review_count}{" "}
-                  {restaurant.google_review_count === 1 ? "review" : "reviews"})
-                </span>
-              )}
+          {/* Ratings Cards (Google + optional ComePR Community) */}
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              siteSettings.community_ratings_enabled ? "sm:grid-cols-2" : ""
+            }`}
+          >
+            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Google Maps Rating
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <StarRating rating={restaurant.google_rating} size="md" />
+                {restaurant.google_review_count !== null && (
+                  <span className="text-xs text-slate-500">
+                    ({restaurant.google_review_count}{" "}
+                    {restaurant.google_review_count === 1 ? "review" : "reviews"})
+                  </span>
+                )}
+              </div>
             </div>
+
+            {siteSettings.community_ratings_enabled && (
+              <div className="rounded-xl border border-brand-500/30 bg-white p-4 dark:bg-slate-900">
+                <p className="text-xs font-semibold uppercase tracking-wide text-brand-500">
+                  ComePR Community Rating
+                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  {restaurant.comepr_review_count > 0 && restaurant.comepr_avg_rating !== null ? (
+                    <>
+                      <StarRating rating={Number(restaurant.comepr_avg_rating)} size="md" />
+                      <span className="text-xs text-slate-500">
+                        ({restaurant.comepr_review_count}{" "}
+                        {restaurant.comepr_review_count === 1 ? "review" : "reviews"})
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-500">No community reviews yet</span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Mark Visited / Actions */}
@@ -222,10 +367,12 @@ export default async function RestaurantDetailsPage({
             isLoggedIn={Boolean(user)}
             isVisited={hasVisited}
             visitCount={visitCount}
+            latestVisit={latestVisit}
             isFavorite={isFavorite}
             isWantToVisit={isWantToVisit}
             userLists={userLists}
             initialCollectionIds={initialCollectionIds}
+            communityRatingsEnabled={siteSettings.community_ratings_enabled}
           />
 
           {/* Photo Gallery */}
@@ -234,8 +381,25 @@ export default async function RestaurantDetailsPage({
             slug={restaurant.slug}
             currentCover={restaurant.main_photo_url}
             photos={galleryPhotos ?? []}
-            canEdit={Boolean(user)}
+            canEdit={Boolean(isAdmin || (user && restaurant.created_by === user.id))}
           />
+
+          {/* ComePR Community Reviews (controlled by Admin toggle) */}
+          {siteSettings.community_ratings_enabled && (
+            <CommunityReviews
+              restaurantId={restaurant.id}
+              slug={restaurant.slug}
+              avgRating={
+                restaurant.comepr_avg_rating !== null
+                  ? Number(restaurant.comepr_avg_rating)
+                  : null
+              }
+              reviewCount={restaurant.comepr_review_count ?? communityReviews.length}
+              reviews={communityReviews}
+              currentUserId={user?.id ?? null}
+              isAdmin={isAdmin}
+            />
+          )}
         </div>
 
         {/* Sidebar Info + Google Maps Reviews */}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useTheme } from "next-themes";
 import {
   MapPin,
   Plus,
@@ -21,6 +22,8 @@ import {
   UserPlus,
 } from "lucide-react";
 import { Avatar } from "@/components/profile/Avatar";
+import { AdminBadge } from "@/components/profile/AdminBadge";
+import { ReportIssueLink } from "@/components/layout/ReportIssueLink";
 
 interface NavbarProfile {
   id: string;
@@ -32,12 +35,12 @@ interface NavbarProfile {
 
 export function Navbar({ profile }: { profile: NavbarProfile | null }) {
   const pathname = usePathname();
-  const [dark, setDark] = useState(true);
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    const isDark = document.documentElement.classList.contains("dark");
-    setDark(isDark);
+    setMounted(true);
   }, []);
 
   // Close mobile menu on route change
@@ -45,11 +48,10 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
     setMobileOpen(false);
   }, [pathname]);
 
+  const dark = mounted ? resolvedTheme === "dark" : true;
+
   function toggleTheme() {
-    const next = !dark;
-    setDark(next);
-    document.documentElement.classList.toggle("dark", next);
-    localStorage.setItem("theme", next ? "dark" : "light");
+    setTheme(dark ? "light" : "dark");
   }
 
   const navLinks = [
@@ -67,8 +69,9 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
         {/* Brand Logo (icon-only on mobile, full wordmark on desktop) */}
         <Link href="/" aria-label="ComePR Home" className="flex items-center gap-2 shrink-0">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white shadow-sm">
+          <span className="relative flex h-8 w-8 items-center justify-center rounded-lg bg-brand-500 text-white shadow-sm">
             <MapPin className="h-5 w-5" />
+            <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-visited-500 ring-2 ring-white dark:ring-slate-950" />
           </span>
           <span className="hidden md:inline text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
             Come<span className="text-brand-500">PR</span>
@@ -138,6 +141,7 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
                 type="button"
                 onClick={toggleTheme}
                 title="Toggle theme"
+                aria-label="Toggle color theme"
                 className="hidden md:inline-flex rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
@@ -146,6 +150,7 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
               <Link
                 href="/stats"
                 title="My Statistics"
+                aria-label="My Statistics"
                 className="hidden md:inline-flex rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <BarChart3 className="h-5 w-5" />
@@ -154,6 +159,7 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
               <Link
                 href="/settings"
                 title="Account Settings"
+                aria-label="Account Settings"
                 className="hidden md:inline-flex rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Settings className="h-5 w-5" />
@@ -163,6 +169,7 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
                 <Link
                   href="/admin"
                   title="Admin Dashboard"
+                  aria-label="Admin Dashboard"
                   className="hidden md:inline-flex rounded-lg p-2 text-amber-600 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-950/40"
                 >
                   <ShieldCheck className="h-5 w-5" />
@@ -187,6 +194,7 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
                 type="button"
                 onClick={toggleTheme}
                 title="Toggle theme"
+                aria-label="Toggle color theme"
                 className="hidden md:inline-flex rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
@@ -237,8 +245,11 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
                     size="xs"
                   />
                   <div className="min-w-0">
-                    <p className="truncate leading-tight">
-                      {profile.full_name || profile.username || "My Account"}
+                    <p className="flex items-center gap-1 truncate leading-tight">
+                      <span className="truncate">
+                        {profile.full_name || profile.username || "My Account"}
+                      </span>
+                      {profile.role === "admin" && <AdminBadge />}
                     </p>
                     {profile.username && (
                       <p className="truncate text-xs font-normal text-slate-500 dark:text-slate-400">
@@ -341,6 +352,14 @@ export function Navbar({ profile }: { profile: NavbarProfile | null }) {
               </Link>
             </div>
           )}
+
+          {/* Subtle Report Issues link */}
+          <div className="pt-2 text-center">
+            <ReportIssueLink
+              label="Report issues"
+              className="text-[11px] text-slate-400/75 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 transition-colors"
+            />
+          </div>
         </div>
       )}
     </header>

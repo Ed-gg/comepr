@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getSiteUrlFromHeaders } from "@/lib/site-url";
+import { validateUsername } from "@/lib/username-moderation";
 
 export async function signIn(formData: FormData) {
   const supabase = await createClient();
@@ -26,12 +27,13 @@ export async function signUp(formData: FormData) {
   const supabase = await createClient();
   const email = String(formData.get("email") || "").trim();
   const password = String(formData.get("password") || "");
-  const username = String(formData.get("username") || "").trim().toLowerCase();
-  const fullName = String(formData.get("full_name") || "").trim();
-
-  if (username.length < 3) {
-    redirect(`/register?error=${encodeURIComponent("Username must be at least 3 characters.")}`);
+  const usernameRaw = String(formData.get("username") || "");
+  const usernameCheck = validateUsername(usernameRaw);
+  if (!usernameCheck.ok) {
+    redirect(`/register?error=${encodeURIComponent(usernameCheck.error || "Invalid username.")}`);
   }
+  const username = usernameCheck.username;
+  const fullName = String(formData.get("full_name") || "").trim();
 
   const siteUrl = getSiteUrlFromHeaders(await headers());
 
@@ -71,7 +73,11 @@ export async function updateProfileSettings(formData: FormData) {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const username = String(formData.get("username") || "").trim().toLowerCase();
+  const usernameCheck = validateUsername(String(formData.get("username") || ""));
+  if (!usernameCheck.ok) {
+    redirect(`/settings?error=${encodeURIComponent(usernameCheck.error || "Invalid username.")}`);
+  }
+  const username = usernameCheck.username;
   const full_name = String(formData.get("full_name") || "").trim();
   const bio = String(formData.get("bio") || "").trim();
   const home_municipality_id = formData.get("home_municipality_id")

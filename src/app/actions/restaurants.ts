@@ -2,8 +2,52 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { invalidateCatalogCache } from "@/lib/restaurants-server";
+import { getSiteSettings } from "@/lib/site-settings";
+import { notifyAdmin } from "@/lib/notifications";
+import { getSiteUrl } from "@/lib/site-url";
+
+function isSafeUrl(val: string): boolean {
+  if (val.startsWith("/api/places/photo?")) return true;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+const optionalSafeUrl = z
+  .string()
+  .trim()
+  .max(1000)
+  .optional()
+  .nullable()
+  .transform((v) => (v && v.length > 0 ? v : null))
+  .refine((v) => v === null || isSafeUrl(v), {
+    message: "URL must start with http:// or https://",
+  });
+
+const restaurantSchema = z.object({
+  name: z.string().trim().min(2, "Restaurant name is required.").max(120),
+  municipality_id: z.string().trim().min(1, "Municipality is required."),
+  address: z.string().trim().min(3, "Address is required.").max(300),
+  primary_cuisine: z.string().trim().max(80).nullable(),
+  description: z.string().trim().max(2000).nullable(),
+  price_range: z.number().int().min(1).max(4),
+  phone: z.string().trim().max(40).nullable(),
+  website: optionalSafeUrl,
+  google_maps_url: optionalSafeUrl,
+  google_place_id: z.string().trim().max(200).nullable(),
+  main_photo_url: optionalSafeUrl,
+  latitude: z.number().min(-90).max(90).nullable(),
+  longitude: z.number().min(-180).max(180).nullable(),
+  google_rating: z.number().min(0).max(5).nullable(),
+  google_review_count: z.number().int().min(0).nullable(),
+  is_local_business: z.boolean(),
+});
 
 function makeSlug(name: string): string {
   return (
@@ -58,9 +102,37 @@ export async function addRestaurant(
   const googleReviewCount = gCountRaw && String(gCountRaw) !== "" ? Number(gCountRaw) : null;
   const isLocalBusiness = formData.get("is_local_business") === "on";
 
-  if (!name || !municipalityId || !address) {
-    return { error: "Name, municipality, and address are required." };
+  const parsedInput = restaurantSchema.safeParse({
+    name,
+    municipality_id: municipalityId,
+    address,
+    primary_cuisine: primaryCuisine,
+    description,
+    price_range: Number.isFinite(priceRange) ? priceRange : 2,
+    phone,
+    website,
+    google_maps_url: googleMapsUrl,
+    google_place_id: googlePlaceId,
+    main_photo_url: mainPhotoUrl,
+    latitude: latitude !== null && Number.isFinite(latitude) ? latitude : null,
+    longitude: longitude !== null && Number.isFinite(longitude) ? longitude : null,
+    google_rating: googleRating !== null && Number.isFinite(googleRating) ? googleRating : null,
+    google_review_count:
+      googleReviewCount !== null && Number.isFinite(googleReviewCount)
+        ? Math.round(googleReviewCount)
+        : null,
+    is_local_business: isLocalBusiness,
+  });
+
+  if (!parsedInput.success) {
+    return {
+      error: parsedInput.error.issues[0]?.message || "Please check your restaurant details.",
+    };
   }
+
+  const valid = parsedInput.data;
+  const siteSettings = await getSiteSettings();
+  const autoApprove = isAdmin || siteSettings.auto_approve_submissions;
 
   // Auto-reject duplicates (by Google Place ID or matching Name + Municipality)
   if (googlePlaceId) {
@@ -100,7 +172,10 @@ export async function addRestaurant(
       const parsed = JSON.parse(String(galleryRaw));
       if (Array.isArray(parsed)) {
         galleryPhotoUrls = parsed
-          .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+          .filter(
+            (u): u is string =>
+              typeof u === "string" && u.trim().length > 0 && isSafeUrl(u.trim())
+          )
           .slice(0, 6);
       }
     } catch {
@@ -145,24 +220,24 @@ export async function addRestaurant(
   const { data: inserted, error } = await supabase
     .from("restaurants")
     .insert({
-      name,
+      name: valid.name,
       slug,
-      municipality_id: municipalityId,
-      address,
-      primary_cuisine: primaryCuisine,
-      description,
-      price_range: priceRange,
-      phone,
-      website,
-      google_maps_url: googleMapsUrl,
-      google_place_id: googlePlaceId,
+      municipality_id: valid.municipality_id,
+      address: valid.address,
+      primary_cuisine: valid.primary_cuisine,
+      description: valid.description,
+      price_range: valid.price_range,
+      phone: valid.phone,
+      website: valid.website,
+      google_maps_url: valid.google_maps_url,
+      google_place_id: valid.google_place_id,
       main_photo_url: effectiveMainPhoto,
-      latitude,
-      longitude,
-      google_rating: googleRating,
-      google_review_count: googleReviewCount,
-      is_local_business: isLocalBusiness,
-      is_approved: isAdmin,
+      latitude: valid.latitude,
+      longitude: valid.longitude,
+      google_rating: valid.google_rating,
+      google_review_count: valid.google_review_count,
+      is_local_business: valid.is_local_business,
+      is_approved: autoApprove,
       created_by: user.id,
     })
     .select("id")
@@ -217,9 +292,17 @@ export async function addRestaurant(
   revalidatePath("/map");
   revalidatePath("/admin");
 
-  if (isAdmin) {
+  if (autoApprove) {
     redirect(`/restaurants/${slug}`);
   }
+
+  void notifyAdmin({
+    title: `ComePR: Pending Restaurant Submission`,
+    body: `${valid.name} (${valid.address}) is waiting for approval in the Admin Queue.`,
+    priority: "default",
+    tags: ["round_pushpin"],
+    clickUrl: `${getSiteUrl()}/admin`,
+  });
 
   return { pending: true };
 }

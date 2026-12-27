@@ -3,6 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { notifyAdmin } from "@/lib/notifications";
+import { getSiteUrl } from "@/lib/site-url";
+import { getSiteSettings } from "@/lib/site-settings";
+import { invalidateCatalogCache } from "@/lib/restaurants-server";
 
 function slugify(text: string): string {
   return (
@@ -95,7 +99,191 @@ export async function removeWantToVisit(id: string) {
   revalidatePath("/explore");
 }
 
-// ---------------- VISITS (supports multiple visits) ----------------
+// ---------------- VISITS (Quick mark/unmark + separate optional details) ----------------
+export async function quickMarkVisited(
+  restaurantId: string,
+  slug: string
+): Promise<{ ok?: boolean; error?: string; visitId?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Please log in to mark places visited." };
+
+  const { data: inserted, error } = await supabase
+    .from("visits")
+    .insert({
+      user_id: user.id,
+      restaurant_id: restaurantId,
+      visited_at: new Date().toISOString().slice(0, 10),
+    })
+    .select("id")
+    .single();
+
+  if (error || !inserted) {
+    return { error: error?.message || "Failed to mark restaurant as visited." };
+  }
+
+  revalidatePath(`/restaurants/${slug}`);
+  revalidatePath("/visited");
+  revalidatePath("/my-places");
+  revalidatePath("/explore");
+  revalidatePath("/stats");
+  return { ok: true, visitId: inserted.id };
+}
+
+export async function unmarkVisited(
+  restaurantId: string,
+  slug: string
+): Promise<{ ok?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Please log in to update your visits." };
+
+  const { error } = await supabase
+    .from("visits")
+    .delete()
+    .eq("user_id", user.id)
+    .eq("restaurant_id", restaurantId);
+
+  if (error) {
+    return { error: error.message || "Failed to remove visit." };
+  }
+
+  revalidatePath(`/restaurants/${slug}`);
+  revalidatePath("/visited");
+  revalidatePath("/my-places");
+  revalidatePath("/journal");
+  revalidatePath("/explore");
+  revalidatePath("/stats");
+  return { ok: true };
+}
+
+export async function saveVisitDetails(
+  formData: FormData
+): Promise<{ ok?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Please log in to save visit details." };
+
+  const restaurantId = String(formData.get("restaurant_id") || "");
+  const slug = String(formData.get("slug") || "");
+  const visitIdRaw = String(formData.get("visit_id") || "").trim();
+  const visitedAt = String(formData.get("visited_at") || new Date().toISOString().slice(0, 10));
+  const ratingRaw = formData.get("rating");
+  const ratingParsed = ratingRaw && String(ratingRaw) !== "" ? Number(ratingRaw) : null;
+  const rating =
+    ratingParsed !== null && Number.isFinite(ratingParsed) && ratingParsed >= 0.5 && ratingParsed <= 5
+      ? Math.round(ratingParsed * 2) / 2
+      : null;
+  const spendRaw = formData.get("estimated_spend");
+  const spendParsed = spendRaw && String(spendRaw) !== "" ? Number(spendRaw) : null;
+  const estimatedSpend =
+    spendParsed !== null && Number.isFinite(spendParsed) && spendParsed >= 0 ? spendParsed : null;
+  const companions = String(formData.get("companions") || "").trim() || null;
+  const privateNotes = String(formData.get("private_notes") || "").trim() || null;
+  const experience = String(formData.get("experience") || "").trim() || null;
+  const removeFromWant = formData.get("remove_from_want") === "on";
+
+  if (!restaurantId) return { error: "Missing restaurant reference." };
+
+  let visitId = visitIdRaw;
+
+  if (visitId) {
+    const { error: updateErr } = await supabase
+      .from("visits")
+      .update({
+        visited_at: visitedAt,
+        rating,
+        estimated_spend: estimatedSpend,
+        companions,
+        private_notes: privateNotes,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", visitId)
+      .eq("user_id", user.id);
+
+    if (updateErr) return { error: updateErr.message };
+  } else {
+    const { data: inserted, error: insertErr } = await supabase
+      .from("visits")
+      .insert({
+        user_id: user.id,
+        restaurant_id: restaurantId,
+        visited_at: visitedAt,
+        rating,
+        estimated_spend: estimatedSpend,
+        companions,
+        private_notes: privateNotes,
+      })
+      .select("id")
+      .single();
+
+    if (insertErr || !inserted) {
+      return { error: insertErr?.message || "Failed to save visit." };
+    }
+    visitId = inserted.id;
+  }
+
+  // Upsert linked private food journal entry
+  const { data: existingJournal } = await supabase
+    .from("food_journal_entries")
+    .select("id")
+    .eq("user_id", user.id)
+    .eq("visit_id", visitId)
+    .maybeSingle();
+
+  if (existingJournal) {
+    await supabase
+      .from("food_journal_entries")
+      .update({
+        visit_date: visitedAt,
+        rating,
+        experience,
+        price_paid: estimatedSpend,
+        companions,
+        private_notes: privateNotes,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", existingJournal.id)
+      .eq("user_id", user.id);
+  } else if (rating !== null || estimatedSpend !== null || companions || experience || privateNotes) {
+    await supabase.from("food_journal_entries").insert({
+      user_id: user.id,
+      restaurant_id: restaurantId,
+      visit_id: visitId,
+      visit_date: visitedAt,
+      rating,
+      experience,
+      price_paid: estimatedSpend,
+      companions,
+      private_notes: privateNotes,
+      is_public: false,
+    });
+  }
+
+  if (removeFromWant) {
+    await supabase
+      .from("want_to_visit")
+      .delete()
+      .eq("user_id", user.id)
+      .eq("restaurant_id", restaurantId);
+  }
+
+  if (slug) revalidatePath(`/restaurants/${slug}`);
+  revalidatePath("/visited");
+  revalidatePath("/want-to-visit");
+  revalidatePath("/my-places");
+  revalidatePath("/journal");
+  revalidatePath("/explore");
+  revalidatePath("/stats");
+  return { ok: true };
+}
+
 export async function logVisit(formData: FormData) {
   const supabase = await createClient();
   const {
@@ -171,14 +359,23 @@ export async function upsertReview(formData: FormData) {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
+  const settings = await getSiteSettings();
+  if (!settings.community_ratings_enabled) {
+    throw new Error("Community ratings are currently paused.");
+  }
+
   const restaurantId = String(formData.get("restaurant_id"));
   const slug = String(formData.get("slug") || "");
-  const rating = Number(formData.get("rating"));
-  const title = String(formData.get("title") || "").trim() || null;
-  const body = String(formData.get("body") || "").trim() || null;
-  const privateNotes = String(formData.get("private_notes") || "").trim() || null;
+  const ratingRaw = Number(formData.get("rating"));
+  if (!Number.isFinite(ratingRaw) || ratingRaw < 0.5 || ratingRaw > 5) {
+    throw new Error("Rating must be between 0.5 and 5.0.");
+  }
+  const rating = Math.round(ratingRaw * 2) / 2;
+  const title = String(formData.get("title") || "").trim().slice(0, 120) || null;
+  const body = String(formData.get("body") || "").trim().slice(0, 2000) || null;
+  const privateNotes = String(formData.get("private_notes") || "").trim().slice(0, 2000) || null;
 
-  await supabase.from("reviews").upsert(
+  const { error } = await supabase.from("reviews").upsert(
     {
       user_id: user.id,
       restaurant_id: restaurantId,
@@ -191,6 +388,9 @@ export async function upsertReview(formData: FormData) {
     { onConflict: "user_id,restaurant_id" }
   );
 
+  if (error) throw new Error(error.message);
+
+  invalidateCatalogCache();
   if (slug) revalidatePath(`/restaurants/${slug}`);
   revalidatePath("/explore");
   revalidatePath("/rankings");
@@ -204,6 +404,7 @@ export async function deleteReview(reviewId: string, slug: string) {
   if (!user) redirect("/login");
 
   await supabase.from("reviews").delete().eq("id", reviewId).eq("user_id", user.id);
+  invalidateCatalogCache();
   revalidatePath(`/restaurants/${slug}`);
   revalidatePath("/explore");
   revalidatePath("/rankings");
@@ -290,4 +491,50 @@ export async function removeFromCollection(listId: string, restaurantId: string,
 
   revalidatePath(`/collections/${listSlug}`);
   revalidatePath("/my-places");
+}
+
+// ---------------- REPORTS (Feed Admin Moderation Queue) ----------------
+const ALLOWED_REPORT_REASONS = new Set([
+  "closed",
+  "duplicate",
+  "wrong_info",
+  "inappropriate",
+  "other",
+]);
+
+export async function submitReport(
+  formData: FormData
+): Promise<{ ok?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Please log in to submit a report." };
+
+  const restaurantId = String(formData.get("restaurant_id") || "");
+  const reason = String(formData.get("reason") || "wrong_info");
+  const details = String(formData.get("details") || "").trim().slice(0, 1000) || null;
+
+  if (!restaurantId) return { error: "Missing restaurant ID." };
+  if (!ALLOWED_REPORT_REASONS.has(reason)) return { error: "Invalid report reason." };
+
+  const { error } = await supabase.from("reports").insert({
+    restaurant_id: restaurantId,
+    reported_by: user.id,
+    reason,
+    details,
+  });
+
+  if (error) return { error: error.message || "Failed to submit report." };
+
+  void notifyAdmin({
+    title: `ComePR: Restaurant Report (${reason})`,
+    body: details || "A user reported a restaurant listing for review.",
+    priority: "high",
+    tags: ["warning"],
+    clickUrl: `${getSiteUrl()}/admin`,
+  });
+
+  revalidatePath("/admin");
+  return { ok: true };
 }

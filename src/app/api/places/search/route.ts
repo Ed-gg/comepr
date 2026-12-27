@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@/lib/supabase/server";
 
 const PRICE_MAP: Record<string, number> = {
   PRICE_LEVEL_FREE: 1,
@@ -8,8 +9,44 @@ const PRICE_MAP: Record<string, number> = {
   PRICE_LEVEL_VERY_EXPENSIVE: 4,
 };
 
+// Lightweight per-user sliding window limiter (15 searches / minute)
+const RATE_WINDOW_MS = 60_000;
+const RATE_LIMIT = 15;
+const searchBuckets = new Map<string, number[]>();
+
+function isRateLimited(userId: string): boolean {
+  const now = Date.now();
+  const recent = (searchBuckets.get(userId) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (recent.length >= RATE_LIMIT) {
+    searchBuckets.set(userId, recent);
+    return true;
+  }
+  recent.push(now);
+  searchBuckets.set(userId, recent);
+  return false;
+}
+
 export async function POST(request: Request) {
   try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json(
+        { error: "Please log in to search Google Places." },
+        { status: 401 }
+      );
+    }
+
+    if (isRateLimited(user.id)) {
+      return NextResponse.json(
+        { error: "Too many searches. Please wait a minute and try again." },
+        { status: 429 }
+      );
+    }
+
     const { query } = await request.json();
     const apiKey = process.env.GOOGLE_MAPS_API_KEY;
 

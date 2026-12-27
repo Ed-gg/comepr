@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ComePRLogo } from "@/components/brand/ComePRLogo";
+import { ReportIssueLink } from "@/components/layout/ReportIssueLink";
 
 export function Footer() {
   return (
@@ -23,6 +24,8 @@ export function Footer() {
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Your Food Life</h3>
             <ul className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-400">
+              <li><Link href="/my-places" className="hover:text-brand-500">My Places &amp; Journal</Link></li>
+              <li><Link href="/municipalities" className="hover:text-brand-500">78-Municipality Tracker</Link></li>
               <li><Link href="/stats" className="hover:text-brand-500">Statistics Dashboard</Link></li>
             </ul>
           </div>
@@ -37,7 +40,13 @@ export function Footer() {
         </div>
         <div className="mt-8 border-t border-slate-200 pt-6 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400 flex flex-col sm:flex-row justify-between gap-2">
           <p>© {new Date().getFullYear()} ComePR. Built for exploring Puerto Rico&apos;s food culture.</p>
-          <p>Map data © OpenStreetMap contributors. Google ratings shown separately when configured.</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <p>Map data © OpenStreetMap contributors. Google ratings shown separately when configured.</p>
+            <ReportIssueLink
+              label="Report issues"
+              className="text-[11px] text-slate-400/70 hover:text-slate-600 dark:text-slate-600 dark:hover:text-slate-400 transition-colors"
+            />
+          </div>
         </div>
       </div>
     </footer>

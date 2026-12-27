@@ -5,10 +5,15 @@ import { createAdminClient } from "@/lib/supabase/admin";
 const PHOTO_BUCKET = "restaurant-photos";
 const CACHE_PREFIX = "places-cache";
 
+const ALLOWED_WIDTHS = [400, 800, 1200] as const;
+
 function normalizeMaxWidth(raw: string | null): number {
   const parsed = Number.parseInt(raw ?? "800", 10);
-  if (!Number.isFinite(parsed) || parsed < 100) return 800;
-  return Math.min(parsed, 1600);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 800;
+  for (const w of ALLOWED_WIDTHS) {
+    if (parsed <= w) return w;
+  }
+  return ALLOWED_WIDTHS[ALLOWED_WIDTHS.length - 1];
 }
 
 function getCacheObjectPath(photoName: string, maxWidth: number): string {
