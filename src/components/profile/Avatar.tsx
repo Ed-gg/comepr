@@ -36,6 +36,7 @@ export function Avatar({ src, name, size = "sm", className = "" }: AvatarProps) 
       <img
         src={src!}
         alt={name ? `${name}'s profile picture` : "Profile picture"}
+        referrerPolicy="no-referrer"
         onError={() => setFailedSrc(src!)}
         className={`${styles.box} shrink-0 rounded-full object-cover ${className}`}
       />

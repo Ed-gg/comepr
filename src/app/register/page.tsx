@@ -2,13 +2,22 @@ import Link from "next/link";
 import { signUp } from "@/app/actions/auth";
 import { ComePRLogo } from "@/components/brand/ComePRLogo";
 import { AuthStatusModal } from "@/components/auth/AuthStatusModal";
+import { GoogleSignInButton } from "@/components/auth/GoogleSignInButton";
 
 export default async function RegisterPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; verify?: string; email?: string }>;
+  searchParams: Promise<{ error?: string; verify?: string; email?: string; next?: string }>;
 }) {
   const params = await searchParams;
+  const safeNext =
+    params.next && params.next.startsWith("/") && !params.next.startsWith("//")
+      ? params.next
+      : "/";
+  const loginHref =
+    safeNext !== "/"
+      ? `/login?next=${encodeURIComponent(safeNext)}`
+      : "/login";
 
   return (
     <div className="mx-auto flex min-h-[75vh] max-w-md flex-col justify-center px-4 py-12">
@@ -29,6 +38,19 @@ export default async function RegisterPage({
             {params.error}
           </div>
         )}
+
+        <GoogleSignInButton label="Sign up with Google" next={safeNext} />
+
+        <div className="relative my-5">
+          <div className="absolute inset-0 flex items-center" aria-hidden="true">
+            <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+          </div>
+          <div className="relative flex justify-center text-xs uppercase tracking-wider">
+            <span className="bg-white px-2.5 text-slate-400 dark:bg-slate-900 dark:text-slate-500">
+              or
+            </span>
+          </div>
+        </div>
 
         <form action={signUp} className="space-y-4">
           <div>
@@ -82,7 +104,7 @@ export default async function RegisterPage({
 
         <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
           Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-brand-500 hover:underline">
+          <Link href={loginHref} className="font-semibold text-brand-500 hover:underline">
             Log in
           </Link>
         </p>

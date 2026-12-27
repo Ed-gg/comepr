@@ -12,18 +12,27 @@ const VALID_OTP_TYPES = new Set<EmailOtpType>([
   "email",
 ]);
 
+function getSafeNextPath(next: string | null | undefined): string {
+  if (!next || !next.startsWith("/") || next.startsWith("//")) {
+    return "/";
+  }
+  return next;
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get("code");
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type");
+  const flow = searchParams.get("flow");
+  const safeNext = getSafeNextPath(searchParams.get("next"));
   const errorParam = searchParams.get("error");
   const errorDescription = searchParams.get("error_description");
 
   const origin = getSiteUrlFromHeaders(request.headers);
 
   if (errorParam || errorDescription) {
-    const message = errorDescription || errorParam || "Email verification failed.";
+    const message = errorDescription || errorParam || "Authentication failed.";
     return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent(message)}`);
   }
 
@@ -61,19 +70,32 @@ export async function GET(request: NextRequest) {
       redirectPath = "/login?verified=1";
     }
   } else if (code) {
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    const isExplicitVerify = flow === "verify";
+    const isExplicitOAuth = flow === "oauth" || searchParams.has("next");
+
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (error) {
       // Supabase already verified the email before redirecting here with a code;
       // a missing PKCE verifier just means the link was opened in another browser/app.
-      if (/code verifier|pkce/i.test(error.message)) {
+      if (!isExplicitOAuth && /code verifier|pkce/i.test(error.message)) {
         redirectPath = "/login?verified=1";
       } else {
         redirectPath = `/login?error=${encodeURIComponent(error.message)}`;
       }
     } else {
-      await supabase.auth.signOut({ scope: "local" });
-      redirectPath = "/login?verified=1";
+      const hasOAuthIdentity = (data.user?.identities ?? []).some(
+        (identity) => identity.provider !== "email"
+      );
+      const isEmailVerification =
+        isExplicitVerify || (!isExplicitOAuth && !hasOAuthIdentity);
+
+      if (isEmailVerification) {
+        await supabase.auth.signOut({ scope: "local" });
+        redirectPath = "/login?verified=1";
+      } else {
+        redirectPath = safeNext;
+      }
     }
   }
 

@@ -11,6 +11,7 @@ export async function signIn(formData: FormData) {
   const email = String(formData.get("email") || "").trim();
   const password = String(formData.get("password") || "");
   const next = String(formData.get("next") || "/");
+  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
 
   const { error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) {
@@ -18,7 +19,7 @@ export async function signIn(formData: FormData) {
   }
 
   revalidatePath("/", "layout");
-  redirect(next.startsWith("/") ? next : "/");
+  redirect(safeNext);
 }
 
 export async function signUp(formData: FormData) {
@@ -38,7 +39,7 @@ export async function signUp(formData: FormData) {
     email,
     password,
     options: {
-      emailRedirectTo: `${siteUrl}/auth/callback`,
+      emailRedirectTo: `${siteUrl}/auth/callback?flow=verify`,
       data: { username, full_name: fullName || username },
     },
   });
