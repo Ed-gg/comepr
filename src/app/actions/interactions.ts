@@ -410,6 +410,113 @@ export async function deleteReview(reviewId: string, slug: string) {
   revalidatePath("/rankings");
 }
 
+// ---------------- REVIEW REPLIES (X/Twitter-style threads) ----------------
+export async function createReviewReply(formData: FormData): Promise<{
+  ok?: boolean;
+  error?: string;
+  reply?: {
+    id: string;
+    review_id: string;
+    parent_reply_id: string | null;
+    user_id: string;
+    body: string;
+    created_at: string;
+    author: {
+      username: string;
+      full_name: string | null;
+      avatar_url: string | null;
+      role: string;
+    };
+  };
+}> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Please log in to reply." };
+
+  const settings = await getSiteSettings();
+  if (!settings.community_ratings_enabled) {
+    return { error: "Community reviews are currently paused." };
+  }
+
+  const reviewId = String(formData.get("review_id") || "").trim();
+  const parentReplyId = String(formData.get("parent_reply_id") || "").trim() || null;
+  const slug = String(formData.get("slug") || "").trim();
+  const body = String(formData.get("body") || "").trim();
+
+  if (!reviewId) return { error: "Missing review reference." };
+  if (body.length < 1) return { error: "Reply cannot be empty." };
+  if (body.length > 1000) return { error: "Reply must be 1,000 characters or less." };
+
+  const { data: inserted, error } = await supabase
+    .from("review_replies")
+    .insert({
+      review_id: reviewId,
+      parent_reply_id: parentReplyId,
+      user_id: user.id,
+      body,
+    })
+    .select("id, review_id, parent_reply_id, user_id, body, created_at")
+    .single();
+
+  if (error || !inserted) {
+    return {
+      error: error?.message.includes("review_replies")
+        ? "Replies aren't enabled yet — please run supabase/migrations/010_review_replies.sql in Supabase."
+        : error?.message || "Failed to post reply.",
+    };
+  }
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("username, full_name, avatar_url, role")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (slug) revalidatePath(`/restaurants/${slug}`);
+
+  return {
+    ok: true,
+    reply: {
+      id: inserted.id,
+      review_id: inserted.review_id,
+      parent_reply_id: inserted.parent_reply_id,
+      user_id: inserted.user_id,
+      body: inserted.body,
+      created_at: inserted.created_at,
+      author: {
+        username: profile?.username ?? "user",
+        full_name: profile?.full_name ?? null,
+        avatar_url: profile?.avatar_url ?? null,
+        role: profile?.role ?? "user",
+      },
+    },
+  };
+}
+
+export async function deleteReviewReply(
+  replyId: string,
+  slug: string
+): Promise<{ ok?: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Please log in." };
+
+  const { error } = await supabase
+    .from("review_replies")
+    .delete()
+    .eq("id", replyId)
+    .eq("user_id", user.id);
+
+  if (error) return { error: error.message };
+
+  if (slug) revalidatePath(`/restaurants/${slug}`);
+  return { ok: true };
+}
+
 // ---------------- CUSTOM COLLECTIONS ----------------
 export async function createCollection(formData: FormData) {
   const supabase = await createClient();

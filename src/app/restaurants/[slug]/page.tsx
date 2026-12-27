@@ -206,6 +206,46 @@ export default async function RestaurantDetailsPage({
       : Promise.resolve({ data: [] }),
   ]);
 
+  const communityReviewIds = (communityReviewsResult.data ?? []).map((r) => r.id);
+  const repliesByReviewId = new Map<string, NonNullable<CommunityReviewItem["replies"]>>();
+
+  if (siteSettings.community_ratings_enabled && communityReviewIds.length > 0) {
+    const { data: replyRows, error: replyErr } = await supabase
+      .from("review_replies")
+      .select(
+        "id, review_id, parent_reply_id, user_id, body, created_at, author:profiles(username, full_name, avatar_url, role)"
+      )
+      .in("review_id", communityReviewIds)
+      .order("created_at", { ascending: true });
+
+    if (!replyErr && replyRows) {
+      for (const rep of replyRows) {
+        const author = rep.author as unknown as {
+          username?: string;
+          full_name?: string | null;
+          avatar_url?: string | null;
+          role?: string;
+        } | null;
+        const list = repliesByReviewId.get(rep.review_id) ?? [];
+        list.push({
+          id: rep.id,
+          review_id: rep.review_id,
+          parent_reply_id: rep.parent_reply_id ?? null,
+          user_id: rep.user_id,
+          body: rep.body,
+          created_at: rep.created_at,
+          author: {
+            username: author?.username ?? "user",
+            full_name: author?.full_name ?? null,
+            avatar_url: author?.avatar_url ?? null,
+            role: author?.role ?? "user",
+          },
+        });
+        repliesByReviewId.set(rep.review_id, list);
+      }
+    }
+  }
+
   const communityReviews: CommunityReviewItem[] = (communityReviewsResult.data ?? []).map((r) => {
     const author = r.author as unknown as {
       username?: string;
@@ -226,6 +266,7 @@ export default async function RestaurantDetailsPage({
         avatar_url: author?.avatar_url ?? null,
         role: author?.role ?? "user",
       },
+      replies: repliesByReviewId.get(r.id) ?? [],
     };
   });
 

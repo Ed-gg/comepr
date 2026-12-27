@@ -496,6 +496,31 @@ export async function moderateDeleteReview(
   return { ok: true };
 }
 
+export async function moderateDeleteReviewReply(
+  replyId: string,
+  slug: string,
+  authorUsername: string
+): Promise<{ ok?: boolean; error?: string }> {
+  const { error: authError, supabase, user } = await requireAdmin();
+  if (authError || !supabase || !user) return { error: authError || "Unauthorized" };
+
+  const { error } = await supabase.from("review_replies").delete().eq("id", replyId);
+  if (error) return { error: error.message };
+
+  await logAudit(
+    supabase,
+    user.id,
+    "review_reply.delete",
+    "review_reply",
+    replyId,
+    `Removed reply by @${authorUsername} on /restaurants/${slug}`
+  );
+
+  revalidatePath(`/restaurants/${slug}`);
+  revalidatePath("/admin");
+  return { ok: true };
+}
+
 const VALID_FEEDBACK_STATUSES = new Set(["open", "in_progress", "resolved", "dismissed"]);
 
 export async function updateFeedbackStatusAdmin(
